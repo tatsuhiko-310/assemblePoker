@@ -3,22 +3,17 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "SCRAP DEALERS — 戦闘ロボット組み立て × ポーカー（2人用オンライン対戦）",
+  "description": "ロボット組み立てポーカー — 手札2枚と場の共有カードでロボットを組み、ATB戦闘でポットを奪い合う2〜5人のポーカー型ゲーム",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:solo": "vite build --mode solo",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "cf:dev": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler deploy"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "vitest": "^5.1.2"
   }
 }

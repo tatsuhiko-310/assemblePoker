@@ -1,142 +1,152 @@
-// 素体 + 装備 → ステータス算出（§7-3 / §13-1〜13-3）
-import { BALANCE, SLOT_NAMES, SLOT_TYPE, type Attr, type ChassisId, type SlotName, type WeaponKind } from './constants';
-import { type Card, aptitudeMultiplier, cardAttr, cardSlotType, cardWeight, chassisDef, coreInfo, isCore } from './cards';
+// ロボットの組み立てと性能計算。すべて加算：S = S_base + ΣP_i + B_c + B_s + B_f
+import { type Card, type Chassis, PARTS, matchesAffinity } from './cards';
+import { BASE, BONUS_VALUES, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
 
-export type Slots = Partial<Record<SlotName, Card>>;
-
-export interface WeaponStats {
-  slot: SlotName;
-  card: Card;
-  kind: WeaponKind;
-  attr: Attr;
-  mk: number;
-  /** 適正適用後の威力 */
-  power: number;
-  /** 基礎命中率（コアQ青を含む） */
-  baseHit: number;
-  /** 肩武器のリロード秒（腕は null） */
-  reload: number | null;
+export interface Build {
+  /** 装備したカード（最大5枠。コアのみ2枚まで＝2枠） */
+  cards: Card[];
+  stats: Stats;
+  base: Stats;
+  parts: Stats;
+  complete: boolean;
+  suit: boolean;
+  affinityCount: number;
+  bonus: { complete: Stats; suit: Stats; affinity: Stats };
+  rating: number;
 }
 
-export interface UnitStats {
-  chassisId: ChassisId;
-  name: string;
-  totalWeight: number;
-  interval: number;
-  /** 0..0.8 */
-  avoid: number;
-  category: string;
-  maxHp: number;
-  physResist: number;
-  engyResist: number;
-  aptEngy: number;
-  aptPhys: number;
-  weapons: WeaponStats[];
+const scaleRed = (s: Stats, t: Tuning): Stats => ({ ...s, red: s.red * t.reductionScale });
+
+export function baseStats(ch: Chassis, t: Tuning): Stats {
+  const std = BASE.standard;
+  const b = BASE[ch.tendency];
+  const spread = {
+    mob: std.mob + (b.mob - std.mob) * t.tendencySpread,
+    fire: std.fire + (b.fire - std.fire) * t.tendencySpread,
+    hp: std.hp + (b.hp - std.hp) * t.tendencySpread,
+    red: std.red + (b.red - std.red) * t.tendencySpread,
+  };
+  return scaleRed(
+    { mob: spread.mob * t.baseScale, fire: spread.fire * t.baseScale, hp: spread.hp * t.baseScale, red: spread.red * t.baseScale },
+    t,
+  );
 }
 
-export function weightCategory(w: number): string {
-  for (const c of BALANCE.weight.categories) if (w <= c.max) return c.name;
-  return BALANCE.weight.categories[BALANCE.weight.categories.length - 1].name;
+export function partValue(c: Card): Stats {
+  if (c.part === 'core') return PART_VALUES.core;
+  return PART_VALUES[c.part][c.kind as 'A' | 'B'];
 }
 
-export function intervalOf(totalWeight: number): number {
-  return (BALANCE.weight.intervalBase + totalWeight) / BALANCE.weight.intervalDivisor;
+/** 装備の組が枠のルールを満たすか（同じ部位は1つまで、コアのみ2枚まで、合計5枠） */
+export function isValidLoadout(cards: Card[]): boolean {
+  if (cards.length > 5) return false;
+  const n: Record<string, number> = {};
+  for (const c of cards) n[c.part] = (n[c.part] ?? 0) + 1;
+  for (const p of PARTS) if ((n[p] ?? 0) > (p === 'core' ? 2 : 1)) return false;
+  return true;
 }
 
-export function avoidOf(totalWeight: number): number {
-  const w = BALANCE.weight;
-  return Math.min(w.avoidCap, Math.max(0, (w.avoidZeroAt - totalWeight) / w.avoidDivisor)) / 100;
+export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
+  const base = baseStats(ch, t);
+  let parts = ZERO;
+  for (const c of cards) parts = addStats(parts, partValue(c));
+  parts = scaleRed(parts, t);
+  // B_c：5枠が全て異なる部位で埋まっている
+  const complete = cards.length === 5 && new Set(cards.map((c) => c.part)).size === 5;
+  // B_s：装備したカードのスートが全て同じ（最少枚数あり）
+  const suit = cards.length >= t.suitMinCards && cards.every((c) => c.suit === cards[0].suit);
+  // B_f：適正に合致するカード1枚ごと
+  const affinityCount = cards.filter((c) => matchesAffinity(ch, c)).length;
+  const bComplete = complete ? scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t) : ZERO;
+  const bSuit = suit ? scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t) : ZERO;
+  const per = ch.bonus === 'big' ? addStats(ZERO, BONUS_VALUES.affinityBig, t.affinityBig) : addStats(ZERO, BONUS_VALUES.affinityMid, t.affinityMid);
+  const bAff = scaleRed(addStats(ZERO, per, affinityCount), t);
+  let stats = addStats(base, parts);
+  stats = addStats(stats, bComplete);
+  stats = addStats(stats, bSuit);
+  stats = addStats(stats, bAff);
+  return { cards, stats, base, parts, complete, suit, affinityCount, bonus: { complete: bComplete, suit: bSuit, affinity: bAff }, rating: rating(stats) };
 }
 
-/** 装備の妥当性チェック。問題があればメッセージを返す */
-export function validateSlots(slots: Slots): string | null {
-  for (const s of SLOT_NAMES) {
-    const c = slots[s];
-    if (!c) continue;
-    if (cardSlotType(c) !== SLOT_TYPE[s]) return `${c.id} は ${s} に装備できません`;
-  }
-  return null;
-}
+const PART_BIT: Record<string, number> = { rarm: 0, larm: 1, engine: 2, armor: 3, core: 4 };
 
-export function computeStats(chassisId: ChassisId, slots: Slots): UnitStats {
-  const def = chassisDef(chassisId);
-  let aptEngy: number = def.engy;
-  let aptPhys: number = def.phys;
-  let physHitBonus = 0;
-  let physRes = def.resist === 'phys' ? BALANCE.resist.base : 0;
-  let engyRes = def.resist === 'engy' ? BALANCE.resist.base : 0;
-  let weight: number = def.frameWeight;
-
-  const core = slots.core;
-  if (core && isCore(core)) {
-    const info = coreInfo(core);
-    switch (info.effect) {
-      case 'aptPhysUp':
-        aptPhys = Math.min(3, aptPhys + info.value);
-        break;
-      case 'aptEngyUp':
-        aptEngy = Math.min(3, aptEngy + info.value);
-        break;
-      case 'physHitUp':
-        physHitBonus = info.value;
-        break;
-      case 'weightDown':
-        weight += cardWeight(core);
-        break;
-      case 'physResUp':
-        physRes += info.value;
-        break;
-      case 'engyResUp':
-        engyRes += info.value;
-        break;
+/** 評価値は加算式なので、カードごとの寄与をスカラーにしてから組み合わせを全探索する */
+function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
+  const n = available.length;
+  const baseR = rating(baseStats(ch, t));
+  const per = ch.bonus === 'big' ? addStats(ZERO, BONUS_VALUES.affinityBig, t.affinityBig) : addStats(ZERO, BONUS_VALUES.affinityMid, t.affinityMid);
+  const affR = rating(scaleRed(per, t));
+  const compR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t));
+  const suitR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t));
+  const cardR = available.map((c) => rating(scaleRed(partValue(c), t)) + (matchesAffinity(ch, c) ? affR : 0));
+  let best = -1;
+  let bestR = -Infinity;
+  let bestKey = '';
+  for (let mask = 0; mask < 1 << n; mask++) {
+    let count = 0;
+    let partsMask = 0;
+    let cores = 0;
+    let ok = true;
+    let r = baseR;
+    let suit: string | null = null;
+    let sameSuit = true;
+    for (let i = 0; i < n && ok; i++) {
+      if (!(mask & (1 << i))) continue;
+      const c = available[i];
+      count++;
+      if (c.part === 'core') {
+        if (++cores > 2) ok = false;
+      } else {
+        const bit = 1 << PART_BIT[c.part];
+        if (partsMask & bit) ok = false;
+        partsMask |= bit;
+      }
+      if (suit == null) suit = c.suit;
+      else if (suit !== c.suit) sameSuit = false;
+      r += cardR[i];
+    }
+    if (!ok || count > 5) continue;
+    if (count === 5 && cores === 1 && partsMask === 15) r += compR;
+    if (sameSuit && count >= t.suitMinCards) r += suitR;
+    if (r > bestR + 1e-9 || Math.abs(r - bestR) <= 1e-9) {
+      const key = available
+        .filter((_, i) => mask & (1 << i))
+        .map((c) => String(c.id).padStart(2, '0'))
+        .sort()
+        .join(',');
+      if (r > bestR + 1e-9 || key < bestKey) {
+        best = mask;
+        bestR = r;
+        bestKey = key;
+      }
     }
   }
-  physRes = Math.min(BALANCE.resist.cap, physRes);
-  engyRes = Math.min(BALANCE.resist.cap, engyRes);
-
-  const weapons: WeaponStats[] = [];
-  for (const s of BALANCE.battle.firingOrder as readonly SlotName[]) {
-    const c = slots[s];
-    if (!c || isCore(c)) continue;
-    const w = BALANCE.weapons[c.suit];
-    weight += cardWeight(c);
-    const attr = cardAttr(c);
-    const apt = attr === 'phys' ? aptPhys : aptEngy;
-    weapons.push({
-      slot: s,
-      card: c,
-      kind: c.suit,
-      attr,
-      mk: c.mk,
-      power: c.mk * w.powerPerMk * aptitudeMultiplier(apt),
-      baseHit: w.baseHit + (attr === 'phys' ? physHitBonus : 0),
-      reload: w.reload,
-    });
-  }
-  const totalWeight = Math.max(BALANCE.weight.minTotal, weight);
-  return {
-    chassisId,
-    name: def.name,
-    totalWeight,
-    interval: intervalOf(totalWeight),
-    avoid: avoidOf(totalWeight),
-    category: weightCategory(totalWeight),
-    maxHp: def.hp,
-    physResist: physRes,
-    engyResist: engyRes,
-    aptEngy,
-    aptPhys,
-    weapons,
-  };
+  return best;
 }
 
-/** 1発の命中率とダメージ（§9-4） */
-export function shotOutcome(
-  w: { power: number; baseHit: number; attr: Attr },
-  target: { avoid: number; physResist: number; engyResist: number },
-): { hitChance: number; raw: number; resisted: number; damage: number } {
-  const hitChance = Math.max(BALANCE.battle.minHitChance, w.baseHit * (1 - target.avoid));
-  const res = w.attr === 'phys' ? target.physResist : target.engyResist;
-  const damage = w.power * (1 - res);
-  return { hitChance, raw: w.power, resisted: w.power - damage, damage };
+/** 7枚（以下）から評価値が最大になる装備を自動で選ぶ。同値ならカード id の辞書順で一意に決める */
+export function autoBuild(available: Card[], ch: Chassis, t: Tuning): Build {
+  const mask = bestMask(available, ch, t);
+  return computeBuild(
+    available.filter((_, i) => mask & (1 << i)),
+    ch,
+    t,
+  );
+}
+
+/** 評価値だけを高速に求める（CPU のモンテカルロ用） */
+export function bestRating(available: Card[], ch: Chassis, t: Tuning): number {
+  return autoBuild(available, ch, t).rating;
+}
+
+/** 7枚に全5部位が含まれるか */
+export function hasAllParts(cards: Card[]): boolean {
+  return new Set(cards.map((c) => c.part)).size === 5;
+}
+
+/** プール40枚のうち、見えていないカードの部位ごとの残り枚数 */
+export function remainingByPart(seen: Card[]): Record<string, number> {
+  const out: Record<string, number> = { rarm: 8, larm: 8, engine: 8, armor: 8, core: 8 };
+  for (const c of seen) out[c.part]--;
+  return out;
 }

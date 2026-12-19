@@ -1,118 +1,82 @@
-// カード定義（型番↔スート↔系統の対応、デッキ生成）
-import { BALANCE, type Attr, type ChassisDef, type ChassisId, type CoreEffect, type SlotType, type WeaponKind } from './constants';
+// パーツプール40枚（4スート × 5部位 × 2枚）と素体デッキ10枚
+import type { Tendency } from './params';
 
-/** スート＝武器系統。♠=アサルト ♣=バリスタ（青・物理）／♥=ビーム ♦=カノン（赤・エネルギー） */
-export const SUITS: readonly WeaponKind[] = ['assault', 'ballista', 'beam', 'cannon'];
+export type Suit = 'S' | 'H' | 'D' | 'C';
+export const SUITS: readonly Suit[] = ['S', 'H', 'D', 'C'];
+export const SUIT_MARK: Record<Suit, string> = { S: '♠', H: '♥', D: '♦', C: '♣' };
+export const SUIT_MAKER: Record<Suit, string> = { S: '軍用規格', H: '民生規格', D: '競技規格', C: '重工規格' };
+
+export type Part = 'rarm' | 'larm' | 'engine' | 'armor' | 'core';
+export const PARTS: readonly Part[] = ['rarm', 'larm', 'engine', 'armor', 'core'];
+export const PART_LABEL: Record<Part, string> = { rarm: '右武装', larm: '左武装', engine: 'エンジン', armor: '装甲', core: 'コア' };
+
+/** A=高機動型 B=高火力型（装甲は B=高体力高軽減）。コアは同一カード */
+export type Kind = 'A' | 'B' | 'core';
 
 export interface Card {
-  /** 0..51 */
+  /** 0..39 */
   id: number;
-  /** 型番 Mk.01〜Mk.13（J=11, Q=12, K=13） */
-  mk: number;
-  suit: WeaponKind;
+  suit: Suit;
+  part: Part;
+  kind: Kind;
 }
 
-export interface ChassisCard {
-  uid: string;
-  id: ChassisId;
+export function makePool(): Card[] {
+  const out: Card[] = [];
+  let id = 0;
+  for (const suit of SUITS)
+    for (const part of PARTS)
+      for (const k of [0, 1]) out.push({ id: id++, suit, part, kind: part === 'core' ? 'core' : k === 0 ? 'A' : 'B' });
+  return out;
 }
 
-export const WEAPON_NAME: Record<WeaponKind, string> = {
-  assault: 'アサルト',
-  ballista: 'バリスタ',
-  beam: 'ビーム',
-  cannon: 'カノン',
-};
-export const WEAPON_SHORT: Record<WeaponKind, string> = {
-  assault: 'アサ',
-  ballista: 'バリ',
-  beam: 'ビム',
-  cannon: 'カノ',
-};
+export const POOL: readonly Card[] = makePool();
+/** 各部位のプール内枚数（4スート × 2枚） */
+export const PER_PART = 8;
 
-export function makeCard(id: number): Card {
-  return { id, mk: (id % 13) + 1, suit: SUITS[Math.floor(id / 13)] };
-}
-
-/** 毎ハンドの開始時にリセットされる52枚 */
-export function newEquipmentDeck(): Card[] {
-  return Array.from({ length: 52 }, (_, i) => makeCard(i));
-}
-
-/** 25枚の素体山 */
-export function newChassisDeck(): ChassisCard[] {
-  const deck: ChassisCard[] = [];
-  for (const c of BALANCE.chassis) {
-    for (let i = 0; i < c.copies; i++) deck.push({ uid: `${c.id}-${i + 1}`, id: c.id });
-  }
-  return deck;
-}
-
-export function chassisDef(id: ChassisId): ChassisDef {
-  const d = BALANCE.chassis.find((c) => c.id === id);
-  if (!d) throw new Error(`unknown chassis ${id}`);
-  return d;
-}
-
-export function mkLabel(mk: number): string {
-  return `Mk.${String(mk).padStart(2, '0')}`;
-}
-
-export function cardColor(c: Card): 'red' | 'blue' {
-  return BALANCE.weapons[c.suit].attr === 'phys' ? 'blue' : 'red';
-}
-
-export function cardAttr(c: Card): Attr {
-  return BALANCE.weapons[c.suit].attr as Attr;
-}
-
-export function isCore(c: Card): boolean {
-  return c.mk >= 11;
-}
-
-export function cardSlotType(c: Card): SlotType {
-  if (isCore(c)) return 'core';
-  return BALANCE.weapons[c.suit].slot as SlotType;
-}
-
-export interface CoreInfo {
-  effect: CoreEffect;
-  value: number;
-  name: string;
-  desc: string;
-}
-
-export function coreInfo(c: Card): CoreInfo {
-  if (!isCore(c)) throw new Error('not a core card');
-  const rank = (['J', 'Q', 'K'] as const)[c.mk - 11];
-  return BALANCE.cores[rank][cardColor(c)] as CoreInfo;
-}
-
-/** 総重量への寄与（武器は型番×係数、コアは0、軽量化シャーシは負） */
-export function cardWeight(c: Card): number {
-  if (isCore(c)) {
-    const info = coreInfo(c);
-    return info.effect === 'weightDown' ? -info.value : 0;
-  }
-  return c.mk * BALANCE.weapons[c.suit].weightPerMk;
-}
-
-export function cardName(c: Card): string {
-  return isCore(c) ? coreInfo(c).name : WEAPON_NAME[c.suit];
-}
-
-export function cardShortName(c: Card): string {
-  return isCore(c) ? coreInfo(c).name.slice(0, 2) : WEAPON_SHORT[c.suit];
+export function kindLabel(c: Card): string {
+  if (c.kind === 'core') return '出力底上げ';
+  if (c.part === 'armor') return c.kind === 'A' ? '高機動' : '重装甲';
+  return c.kind === 'A' ? '高機動' : '高火力';
 }
 
 export function cardLabel(c: Card): string {
-  return `${cardName(c)}${mkLabel(c.mk)}`;
+  return `${SUIT_MARK[c.suit]}${PART_LABEL[c.part]}${c.kind === 'core' ? '' : `（${kindLabel(c)}）`}`;
 }
 
-/** 適正 0..3 → 倍率 */
-export function aptitudeMultiplier(level: number): number {
-  const a = BALANCE.aptitude;
-  return [a.x, a.tri, a.maru, a.circ][Math.max(0, Math.min(3, level))];
+// ---------------------------------------------------------------- 素体
+export type AffinityRule = { type: 'suit'; suits: Suit[] } | { type: 'kind'; kind: 'A' | 'B' };
+
+export interface Chassis {
+  code: string;
+  name: string;
+  rule: AffinityRule;
+  bonus: 'big' | 'mid';
+  tendency: Tendency;
 }
 
-export const APT_MARK = ['✕', '△', '◯', '◎'] as const;
+export const CHASSIS: readonly Chassis[] = [
+  { code: 'F-01', name: 'スペード専用機', rule: { type: 'suit', suits: ['S'] }, bonus: 'big', tendency: 'heavy' },
+  { code: 'F-02', name: 'ハート専用機', rule: { type: 'suit', suits: ['H'] }, bonus: 'big', tendency: 'standard' },
+  { code: 'F-03', name: 'ダイヤ専用機', rule: { type: 'suit', suits: ['D'] }, bonus: 'big', tendency: 'light' },
+  { code: 'F-04', name: 'クラブ専用機', rule: { type: 'suit', suits: ['C'] }, bonus: 'big', tendency: 'heavy' },
+  { code: 'F-05', name: '軍民共用機', rule: { type: 'suit', suits: ['S', 'H'] }, bonus: 'mid', tendency: 'standard' },
+  { code: 'F-06', name: '重工競技機', rule: { type: 'suit', suits: ['D', 'C'] }, bonus: 'mid', tendency: 'standard' },
+  { code: 'F-07', name: '黒機', rule: { type: 'suit', suits: ['S', 'C'] }, bonus: 'mid', tendency: 'standard' },
+  { code: 'F-08', name: '赤機', rule: { type: 'suit', suits: ['H', 'D'] }, bonus: 'mid', tendency: 'light' },
+  { code: 'F-09', name: '高速機', rule: { type: 'kind', kind: 'A' }, bonus: 'mid', tendency: 'light' },
+  { code: 'F-10', name: '重砲機', rule: { type: 'kind', kind: 'B' }, bonus: 'mid', tendency: 'heavy' },
+];
+
+export function chassisByCode(code: string): Chassis {
+  return CHASSIS.find((c) => c.code === code)!;
+}
+
+export function matchesAffinity(ch: Chassis, c: Card): boolean {
+  return ch.rule.type === 'suit' ? ch.rule.suits.includes(c.suit) : c.kind === ch.rule.kind;
+}
+
+export function affinityText(ch: Chassis): string {
+  if (ch.rule.type === 'suit') return `${ch.rule.suits.map((s) => SUIT_MARK[s]).join('または')}パーツ1枚につき`;
+  return ch.rule.kind === 'A' ? '高機動パーツ1枚につき' : '高火力パーツ1枚につき';
+}
