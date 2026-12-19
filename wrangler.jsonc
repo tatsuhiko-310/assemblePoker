@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "scrap-dealers",
+  "main": "src/server/worker.ts",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "MATCH_ROOM", "class_name": "MatchRoom" }]
+  },
+  // 無料プランでは SQLite バックエンドのみ（§12-2）
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom"] }]
+}
