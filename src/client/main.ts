@@ -13,9 +13,8 @@ import { Replay, atbRatio, reloadRatio, type ReplayFrame } from './replay';
 import { robotSvg } from './robot';
 import {
   HELP_HTML,
-  cardBack,
   cardHtml,
-  cardSlotEmpty,
+  miniCard,
   chassisHtml,
   esc,
   fmt,
@@ -42,7 +41,7 @@ interface AppState {
   error: string;
   toast: string;
   status: 'connecting' | 'open' | 'closed';
-  modal: null | 'units' | 'help';
+  modal: null | 'units' | 'help' | 'menu' | 'estimate' | 'chassis';
   equipKey: string;
   pick: SlotPick;
   selected: number | null;
@@ -210,6 +209,7 @@ function render() {
   else html = gameScreen();
   root.innerHTML = `${html}${modalHtml()}${st.toast ? `<div class="toast" role="status">${esc(st.toast)}</div>` : ''}`;
   tickTimers();
+  tickRings();
   if (st.view?.phase === 'end') drawBattle();
 }
 
@@ -305,21 +305,6 @@ function lobbyScreen(v: View): string {
   </section></main>`;
 }
 
-function playerBar(v: View, seat: Seat, label: string): string {
-  const p = v.players[seat];
-  const h = v.hand;
-  const contrib = h ? h.contrib[seat] : 0;
-  const capPct = h ? (contrib / h.cap) * 100 : 0;
-  const isBtn = h && h.button === seat;
-  return `<div class="pbar ${seat === v.you ? 'me' : 'them'}">
-    <div class="pname">${esc(p.name)} <small>${label}</small>${isBtn ? '<span class="btn-d" title="ディーラーボタン（SB）">D</span>' : ''}${
-      !p.connected && !st.conn?.solo ? '<span class="off">切断中</span>' : ''
-    }</div>
-    <div class="pnums"><span>チップ <b>${fmt(p.chips)}</b></span><span>機体 <b>${p.units.length}</b>/3</span><span>ストック <b>${p.stockCount}</b></span></div>
-    ${h ? `<div class="capm" title="このハンドの投入額"><i style="width:${capPct}%"></i><span>このハンド ${fmt(contrib)} / ${fmt(h.cap)}${h.shortCall[seat] ? ' · 残骸' : ''}</span></div>` : ''}
-  </div>`;
-}
-
 function lastActionText(v: View, seat: Seat): string {
   const h = v.hand;
   if (!h) return '';
@@ -347,41 +332,82 @@ function estimatePanel(v: View): string {
     ${warnFor(r.stats)}</div>`;
 }
 
+/** 席（アバター＋ポジション＋チップ）。手番ならタイマーのリングを付ける */
+function seatHtml(v: View, seat: Seat): string {
+  const p = v.players[seat];
+  const h = v.hand!;
+  const me = seat === v.you;
+  const last = p.units[p.units.length - 1];
+  const avatar = last ? robotSvg(last.chassisId, last.slots, { flip: !me }) : robotSvg(me ? 'falcon' : 'sentinel', {}, { flip: !me });
+  const pos = h.button === seat ? 'BTN/SB' : 'BB';
+  const turn = v.phase === 'bet' && h.toAct === seat;
+  const ring = turn && v.deadline != null ? ` data-deadline="${v.deadline}" data-total="${BALANCE.timeouts.bet * 1000}"` : '';
+  return `<div class="seat ${me ? 'me' : 'them'} ${turn ? 'turn' : ''}">
+    <div class="ava ring"${ring}><div class="face">${avatar}</div>${h.button === seat ? '<span class="dbtn">D</span>' : ''}</div>
+    <div class="plate"><div class="pos">${esc(p.name)}<small>${pos}</small></div><div class="stack"><i class="chip"></i>${fmt(p.chips)}</div></div>
+    <div class="meta">機体 ${p.units.length}/3 · ストック ${p.stockCount}${!p.connected && !st.conn?.solo ? ' · <span class="off">切断中</span>' : ''}</div>
+    ${lastActionText(v, seat)}
+  </div>`;
+}
+
+function betChip(v: View, seat: Seat): string {
+  const h = v.hand!;
+  const amt = v.phase === 'bet' ? h.roundContrib[seat] : 0;
+  return `<div class="betchip ${seat === v.you ? 'me' : 'them'}">${amt ? `<i class="chip"></i><span>${fmt(amt)}</span>` : ''}</div>`;
+}
+
 function tableScreen(v: View): string {
   const h = v.hand!;
   const o = opp(v.you);
   const out = v.outcome;
   const board = out ? out.board : h.board;
   const myCards = [...h.myHole, ...board];
-  const rank = board.length >= 3 || myCards.length >= 2 ? evaluateHand(myCards) : null;
-  const made = new Set(rank?.madeCards.map((c) => c.id) ?? []);
+  const rank = myCards.length >= 2 ? evaluateHand(myCards) : null;
+  const myMadeShow = out?.ranks ? new Set(out.ranks[v.you].madeIds) : new Set(rank?.madeCards.map((c) => c.id) ?? []);
   const oppHole = out?.holes?.[o];
   const oppMade = new Set(out?.ranks?.[o].madeIds ?? []);
-  const myMadeShow = out?.ranks ? new Set(out.ranks[v.you].madeIds) : made;
   const boardHtml = Array.from({ length: 5 }, (_, i) => {
     const c = board[i];
-    if (!c) return cardSlotEmpty(i < 3 ? 'FLOP' : i === 3 ? 'TURN' : 'RIVER');
-    const hl = myMadeShow.has(c.id) ? 'made' : '';
-    return cardHtml(c, { chassisId: h.chassis.id, cls: hl });
+    return c ? miniCard(c, { chassisId: h.chassis.id, cls: myMadeShow.has(c.id) ? 'made' : '' }) : '<div class="mcard slotx"></div>';
   }).join('');
-  const myHole = h.myHole.map((c) => cardHtml(c, { cls: myMadeShow.has(c.id) ? 'made' : '' })).join('');
-  const oppHoleHtml = oppHole ? oppHole.map((c) => cardHtml(c, { small: true, cls: oppMade.has(c.id) ? 'made' : '' })).join('') : cardBack() + cardBack();
-  return `<main class="table">
-    <header class="top"><span>ハンド <b>${h.handNo}</b> / ${v.handCount}</span><span>SB ${fmt(h.sb)} / BB ${fmt(h.bb)}</span>${
-      st.conn?.solo ? '' : `<span>合い言葉 <b>${esc(v.code)}</b></span>`
-    }<button class="mini" data-act="units">機体を見る</button><button class="mini" data-act="help">ルール</button></header>
-    <section class="opp">${playerBar(v, o, '相手')}<div class="hole">${oppHoleHtml}${lastActionText(v, o)}</div></section>
-    <section class="prize">
-      <div class="prize-ch"><h3>賞品：素体</h3>${chassisHtml(h.chassis.id)}</div>
-      <div class="prize-eq"><h3>賞品：装備（場）</h3><div class="cards board">${boardHtml}</div></div>
-      ${estimatePanel(v)}
+  const oppCards = oppHole
+    ? oppHole.map((c) => miniCard(c, { cls: oppMade.has(c.id) ? 'made' : '' })).join('')
+    : '<div class="mcard backc"></div><div class="mcard backc"></div>';
+  const myHole = h.myHole.map((c, i) => cardHtml(c, { cls: `fan f${i} ${myMadeShow.has(c.id) ? 'made' : ''}` })).join('');
+  const d = chassisDef(h.chassis.id);
+  const apt = ['✕', '△', '◯', '◎'];
+  const me = v.players[v.you];
+  let est = '';
+  if (me.units.length >= BALANCE.match.maxUnits) est = '3体保有：勝つと1スロット差し替え';
+  else {
+    const r = bestBuild(h.chassis.id, [...board, ...v.myStock], { boardCount: board.length });
+    est = `想定 DPS <b>${r.dps.toFixed(1)}</b> · ${r.stats.totalWeight}<em class="cat">${r.stats.category}</em> · 間隔 ${r.stats.interval.toFixed(2)}s · 回避 ${pct(r.stats.avoid)}`;
+  }
+  const burned = h.contrib[0] + h.contrib[1];
+  return `<main class="tbl">
+    <header class="hud"><button class="menu" data-act="menu" aria-label="メニュー"><i></i><i></i><i></i></button>
+      <div class="hinfo"><div>ハンド <b>${h.handNo}</b> / ${v.handCount}</div><span>SB ${fmt(h.sb)} / BB ${fmt(h.bb)}</span></div>
+      <button class="mini" data-act="units">機体を見る</button></header>
+    <section class="room">
+      <div class="oval">
+        <div class="ocards top">${oppCards}</div>
+        ${seatHtml(v, o)}
+        ${betChip(v, o)}
+        <div class="tcenter">
+          <button class="prizech ${h.chassis.id === 'junk' ? 'junk' : ''}" data-act="chassis">${robotSvg(h.chassis.id, {})}<span><b>${esc(d.name)}</b><small>重量${d.frameWeight} · HP${d.hp} · エネ<em class="r">${apt[d.engy]}</em> 物理<em class="b">${apt[d.phys]}</em></small></span></button>
+          <div class="pot"><i class="chip"></i><b>${fmt(burned)}</b><small>投入計（勝敗に関係なく消える）</small></div>
+          <div class="boardrow">${boardHtml}</div>
+          <button class="estpill" data-act="estimate">${est}</button>
+          <div class="rules">上限 ${fmt(h.cap)}/ハンド · レイズ1回/ラウンド · SCRAP DEALERS</div>
+        </div>
+        ${betChip(v, v.you)}
+        ${seatHtml(v, v.you)}
+        <div class="myhole">${myHole}</div>
+      </div>
+      <div class="capline"><span>このハンドの投入 あなた ${fmt(h.contrib[v.you])} · 相手 ${fmt(h.contrib[o])} / 上限 ${fmt(h.cap)}</span></div>
+      <div class="handlabel">${out ? '' : rank ? `現在の役：<b>${esc(rank.label)}</b>` : ''}</div>
     </section>
-    <section class="mine">${playerBar(v, v.you, 'あなた')}
-      <div class="hole">${myHole}${lastActionText(v, v.you)}</div>
-      <div class="handlabel">${out?.ranks ? `あなた：${esc(out.ranks[v.you].label)}` : rank ? `現在の役：<b>${esc(rank.label)}</b>` : ''}</div>
-    </section>
-    ${out ? outcomeBar(v) : actionBar(v)}
-    ${actionLog(v)}
+    <section class="dock">${out ? outcomeBar(v) : actionBar(v)}</section>
   </main>`;
 }
 
@@ -756,6 +782,12 @@ function modalHtml(): string {
   if (!st.modal) return '';
   let body = '';
   if (st.modal === 'help') body = HELP_HTML;
+  else if (st.modal === 'menu')
+    body = `<h2>メニュー</h2><button class="act" data-act="units">機体を見る</button><button class="act" data-act="help">遊び方とルール</button>${
+      st.view?.hand ? '<details class="alog" open><summary>アクション履歴</summary>' + actionLog(st.view).replace(/^<details[^>]*><summary>[^<]*<\/summary>/, '') : ''
+    }<button class="act" data-act="leave">タイトルに戻る</button>`;
+  else if (st.modal === 'estimate' && st.view?.hand) body = `<div class="darkbox">${estimatePanel(st.view)}</div>`;
+  else if (st.modal === 'chassis' && st.view?.hand) body = `<h2>賞品の素体</h2><div class="darkbox">${chassisHtml(st.view.hand.chassis.id)}</div>`;
   else if (st.view) {
     const v = st.view;
     const mine = v.players[v.you].units.map((u) => unitHtml(u)).join('') || '<p class="sm">まだ機体がありません</p>';
@@ -778,7 +810,17 @@ function tickTimers() {
     el.classList.toggle('low', left < 8000);
   }
 }
-setInterval(tickTimers, 250);
+function tickRings() {
+  for (const el of document.querySelectorAll<HTMLElement>('.ring[data-deadline]')) {
+    const left = Math.max(0, Number(el.dataset.deadline) - now());
+    el.style.setProperty('--p', `${Math.min(100, (left / Number(el.dataset.total)) * 100)}`);
+    el.classList.toggle('low', left < 8000);
+  }
+}
+setInterval(() => {
+  tickTimers();
+  tickRings();
+}, 250);
 
 // ------------------------------------------------------------------ 入力
 function readInputs() {
@@ -875,6 +917,12 @@ async function onAction(act: string, d: DOMStringMap) {
       break;
     case 'help':
       st.modal = 'help';
+      render();
+      break;
+    case 'menu':
+    case 'estimate':
+    case 'chassis':
+      st.modal = act;
       render();
       break;
     case 'units':

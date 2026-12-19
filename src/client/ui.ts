@@ -58,6 +58,25 @@ export function cardHtml(c: Card, o: CardOpts = {}): string {
     ${body}${o.tag ? `<div class="ctag">${esc(o.tag)}</div>` : ''}</${tagName}>`;
 }
 
+/** テーブル上の小さいカード：重量・部位・略称・型番 */
+export function miniCard(c: Card, o: { chassisId?: ChassisId; cls?: string } = {}): string {
+  const color = cardColor(c);
+  const slot = cardSlotType(c);
+  const w = cardWeight(c);
+  let sub = '';
+  if (!isCore(c) && o.chassisId) {
+    const wp = BALANCE.weapons[c.suit];
+    const def = chassisDef(o.chassisId);
+    const apt = wp.attr === 'phys' ? def.phys : def.engy;
+    sub = `<span class="mp">${APT_MARK[apt]}</span>`;
+  }
+  const name = isCore(c) ? coreInfo(c).name.slice(0, 4) : WEAPON_NAME[c.suit];
+  return `<div class="mcard ${color} ${slot} ${o.cls ?? ''}" title="${esc(name)} ${mkLabel(c.mk)}">
+    <div class="mt"><b>${w < 0 ? '−' : ''}${Math.abs(w)}</b><span>${SLOT_TAG[slot]}</span></div>
+    ${weaponIcon(isCore(c) ? 'core' : c.suit)}
+    <div class="mn">${esc(name)}</div><div class="mk">${mkLabel(c.mk).replace('Mk.', 'Mk')}${sub}</div></div>`;
+}
+
 export function cardBack(label = ''): string {
   return `<div class="card back"><span>${esc(label)}</span></div>`;
 }
