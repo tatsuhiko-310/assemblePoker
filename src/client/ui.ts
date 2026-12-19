@@ -1,0 +1,91 @@
+// 表示用の部品
+import { type Card, type Chassis, PART_LABEL, SUIT_MAKER, SUIT_MARK, affinityText, kindLabel } from '../rules/cards';
+import { type Build, partValue } from '../rules/build';
+import { STAT_LABEL, type Stats, TENDENCY_LABEL } from '../rules/params';
+import { SUIT_COLOR } from './robot';
+
+export const esc = (s: unknown) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+export const fmt = (n: number) => Math.round(n).toLocaleString('ja-JP');
+export const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+const SHORT: Record<string, string> = { rarm: '右武', larm: '左武', engine: 'エンジン', armor: '装甲', core: 'コア' };
+
+function addsText(c: Card): string {
+  const v = partValue(c);
+  return (Object.keys(STAT_LABEL) as (keyof Stats)[])
+    .filter((k) => v[k])
+    .map((k) => `${STAT_LABEL[k].slice(0, 1)}+${v[k]}`)
+    .join(' ');
+}
+
+/** パーツカード。数字（ランク）は持たない：スート・部位・型だけ */
+export function cardHtml(c: Card, o: { cls?: string; big?: boolean; aff?: boolean } = {}): string {
+  return `<div class="pc ${o.big ? 'big' : ''} ${c.part} k${c.kind} ${o.cls ?? ''}" style="--sc:${SUIT_COLOR[c.suit]}" title="${esc(SUIT_MAKER[c.suit])} ${esc(PART_LABEL[c.part])}">
+    <div class="pt"><b>${SUIT_MARK[c.suit]}</b>${o.aff ? '<i class="aff">適</i>' : ''}</div>
+    <div class="pp">${SHORT[c.part]}</div>
+    <div class="pk">${esc(kindLabel(c))}</div>
+    ${o.big ? `<div class="pa">${addsText(c)}</div>` : ''}</div>`;
+}
+
+export function backHtml(): string {
+  return `<div class="pc back"></div>`;
+}
+
+export function chassisHtml(ch: Chassis, cls = ''): string {
+  return `<div class="chs ${ch.tendency} ${cls}">
+    <div class="code">${esc(ch.code)}</div>
+    <div class="cn">${esc(ch.name)}</div>
+    <div class="ca">${esc(affinityText(ch))}<b class="bz ${ch.bonus}">ボーナス${ch.bonus === 'big' ? '大' : '中'}</b></div>
+    <div class="ct">ベース傾向：${TENDENCY_LABEL[ch.tendency]}</div></div>`;
+}
+
+export function statsLine(s: Stats): string {
+  return `<span class="sl"><em>機</em>${num(s.mob)}</span><span class="sl"><em>火</em>${num(s.fire)}</span><span class="sl"><em>体</em>${num(s.hp)}</span><span class="sl"><em>軽</em>${num(s.red)}</span>`;
+}
+
+export function bonusBadges(b: Build): string {
+  const out: string[] = [];
+  if (b.complete) out.push('<span class="bd comp">部位コンプリート</span>');
+  if (b.suit) out.push(`<span class="bd suit">スート統一 ${SUIT_MARK[b.cards[0].suit]}</span>`);
+  if (b.affinityCount) out.push(`<span class="bd aff">適正 ×${b.affinityCount}</span>`);
+  if (b.cards.filter((c) => c.part === 'core').length === 2) out.push('<span class="bd core2">コア2枚積み</span>');
+  return out.join('');
+}
+
+/** 計算の内訳（S = ベース + 装備 + B_c + B_s + B_f） */
+export function breakdownHtml(b: Build): string {
+  const rows: [string, Stats][] = [
+    ['ベース', b.base],
+    ['装備', b.parts],
+    ['B_c', b.bonus.complete],
+    ['B_s', b.bonus.suit],
+    ['B_f', b.bonus.affinity],
+    ['合計', b.stats],
+  ];
+  const keys = Object.keys(STAT_LABEL) as (keyof Stats)[];
+  return `<div class="scroll"><table class="bk"><thead><tr><th></th>${keys.map((k) => `<th>${STAT_LABEL[k]}</th>`).join('')}</tr></thead><tbody>${rows
+    .map(([l, s]) => `<tr class="${l === '合計' ? 'sum' : ''}"><td>${l}</td>${keys.map((k) => `<td>${s[k] ? num(s[k]) : '—'}</td>`).join('')}</tr>`)
+    .join('')}</tbody></table></div>`;
+}
+
+export const HELP_HTML = `
+<h2>遊び方</h2>
+<p>手札2枚と場の共有カード5枚、計7枚から最大5枚を自動で選んでロボットを組み上げ、ショーダウンに残った全員の機体が<b>ATB戦闘</b>で戦います。最後まで残った機体の持ち主がポットを獲得します。</p>
+<ul>
+<li>進行はテキサスホールデムと同じ：プリフロップ → フロップ3枚 → ターン1枚 → リバー1枚。素体はハンド開始時に公開されます。</li>
+<li>全員が降りて1人だけ残ったら、戦闘なしでポット獲得。</li>
+<li>10ハンドでチップ最多の人が勝ち。チップが0になると脱落。</li>
+</ul>
+<h3>パーツ（40枚）</h3>
+<p>4スート × 5部位 × 2枚。カードに数字はありません。右武装・左武装・エンジン・装甲は「高機動」と「低機動・高火力（装甲は高体力高軽減）」の2種、コアは同じカードが2枚。</p>
+<p>各部位はプール全体で<b>8枚</b>。見えていない残り枚数から「あと1枚が来るか」を読めます。</p>
+<h3>枠のルール</h3>
+<ul><li>5枠。同じ部位は1つまで。<b>コアだけ2枚（2枠）積める</b>が、その場合は部位コンプリートができなくなる。</li>
+<li>装備が足りない部位は素体の素の性能のまま。装備ゼロでも普通に戦う。</li></ul>
+<h3>性能はすべて足し算</h3>
+<p>ステータス ＝ 素体ベース ＋ 装備 ＋ B_c（部位コンプリート：5枠が全部違う部位）＋ B_s（スート統一：装備が全部同じスート）＋ B_f（素体の適正に合うカード1枚ごと）</p>
+<ul><li>機動：ATBゲージの溜まる速さ／火力：1回のダメージ／体力：耐久／軽減：被ダメージから固定で引く</li>
+<li>ダメージ ＝ 火力 − 軽減。戦闘に命中率やクリティカルはなく、カードを開いた時点で勝敗は決まっています（3人以上のときの狙う相手だけはランダム）。</li></ul>
+<h3>スート＝規格メーカー</h3>
+<p>♠ 軍用規格 ／ ♥ 民生規格 ／ ♦ 競技規格 ／ ♣ 重工規格</p>`;
