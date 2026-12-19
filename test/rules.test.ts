@@ -1,7 +1,7 @@
 // §14 テストベクタ
 import { describe, expect, it } from 'vitest';
 import { type Card, SUITS, makeCard, newChassisDeck, newEquipmentDeck } from '../src/rules/cards';
-import { compareHands, evaluateHand, kickerLabels } from '../src/rules/hand';
+import { compareHands, evaluateHand, handScore, kickerLabels } from '../src/rules/hand';
 import { computeStats, shotOutcome } from '../src/rules/build';
 import { bestBuild, defaultScrapIndex, effectiveDps, effectiveReloadCycle, equippableCount } from '../src/rules/evaluate';
 import { runDuel, runGauntlet, type LogEntry } from '../src/rules/battle';
@@ -75,6 +75,25 @@ describe('§14-1 役判定', () => {
     expect(sf.name).toBe('ストレートフラッシュ');
     expect(compareHands(fh, flush)).toBeGreaterThan(0);
     expect(compareHands(sf, fh)).toBeGreaterThan(0);
+  });
+});
+
+describe('高速役判定', () => {
+  it('handScore の大小は compareHands と一致する', () => {
+    const r = createRng(123);
+    for (let i = 0; i < 3000; i++) {
+      const deck = newEquipmentDeck();
+      for (let k = deck.length - 1; k > 0; k--) {
+        const j = Math.floor(r.next() * (k + 1));
+        [deck[k], deck[j]] = [deck[j], deck[k]];
+      }
+      const board = deck.slice(4, 9);
+      const a = [deck[0], deck[1], ...board];
+      const b = [deck[2], deck[3], ...board];
+      const c = compareHands(evaluateHand(a), evaluateHand(b));
+      const s = handScore(a) - handScore(b);
+      expect(Math.sign(s)).toBe(Math.sign(c));
+    }
   });
 });
 

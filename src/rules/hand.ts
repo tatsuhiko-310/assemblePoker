@@ -147,21 +147,69 @@ export function compareHands(a: HandRank, b: HandRank): number {
   return compareRaw(a, b);
 }
 
-/** 高速版：比較用の数値のみ（CPU のモンテカルロ用） */
+/** 高速版：比較用の数値のみ（CPU のモンテカルロ用）。大小関係は compareHands と一致する */
 export function handScore(cards: Card[]): number {
-  let best = -1;
-  const n = cards.length;
-  for (let a = 0; a < n; a++)
-    for (let b = a + 1; b < n; b++)
-      for (let c = b + 1; c < n; c++)
-        for (let d = c + 1; d < n; d++)
-          for (let e = d + 1; e < n; e++) {
-            const r = evaluate5([cards[a], cards[b], cards[c], cards[d], cards[e]]);
-            let s = r.category;
-            for (let i = 0; i < 5; i++) s = s * 16 + (r.tiebreak[i] ?? 0);
-            if (s > best) best = s;
-          }
-  return best;
+  const counts = new Array<number>(15).fill(0);
+  const suitCount = [0, 0, 0, 0];
+  const suitOf = (c: Card) => (c.suit === 'assault' ? 0 : c.suit === 'ballista' ? 1 : c.suit === 'beam' ? 2 : 3);
+  for (const c of cards) {
+    counts[rankValue(c.mk)]++;
+    suitCount[suitOf(c)]++;
+  }
+  const pack = (cat: number, tb: number[]) => {
+    let s = cat;
+    for (let i = 0; i < 5; i++) s = s * 16 + (tb[i] ?? 0);
+    return s;
+  };
+  const straightHigh = (present: (v: number) => boolean) => {
+    for (let hi = 14; hi >= 5; hi--) {
+      let ok = true;
+      for (let k = 0; k < 5 && ok; k++) {
+        const v = hi - k;
+        ok = present(v === 1 ? 14 : v);
+      }
+      if (ok) return hi;
+    }
+    return 0;
+  };
+  const fs = suitCount.findIndex((n) => n >= 5);
+  if (fs >= 0) {
+    const sv = cards.filter((c) => suitOf(c) === fs).map((c) => rankValue(c.mk));
+    const set = new Set(sv);
+    const sf = straightHigh((v) => set.has(v));
+    if (sf) return pack(8, [sf]);
+  }
+  const quads: number[] = [];
+  const trips: number[] = [];
+  const pairs: number[] = [];
+  const singles: number[] = [];
+  for (let v = 14; v >= 2; v--) {
+    if (counts[v] === 4) quads.push(v);
+    else if (counts[v] === 3) trips.push(v);
+    else if (counts[v] === 2) pairs.push(v);
+    else if (counts[v] === 1) singles.push(v);
+  }
+  const highestExcept = (ex: number[], n: number) => {
+    const out: number[] = [];
+    for (let v = 14; v >= 2 && out.length < n; v--) if (counts[v] && !ex.includes(v)) out.push(v);
+    return out;
+  };
+  if (quads.length) return pack(7, [quads[0], ...highestExcept([quads[0]], 1)]);
+  if (trips.length && (trips.length > 1 || pairs.length)) {
+    const t = trips[0];
+    const p = Math.max(trips[1] ?? 0, pairs[0] ?? 0);
+    return pack(6, [t, p]);
+  }
+  if (fs >= 0) {
+    const sv = cards.filter((c) => suitOf(c) === fs).map((c) => rankValue(c.mk)).sort((a, b) => b - a);
+    return pack(5, sv.slice(0, 5));
+  }
+  const st = straightHigh((v) => counts[v] > 0);
+  if (st) return pack(4, [st]);
+  if (trips.length) return pack(3, [trips[0], ...highestExcept([trips[0]], 2)]);
+  if (pairs.length >= 2) return pack(2, [pairs[0], pairs[1], ...highestExcept([pairs[0], pairs[1]], 1)]);
+  if (pairs.length) return pack(1, [pairs[0], ...highestExcept([pairs[0]], 3)]);
+  return pack(0, highestExcept([], 5));
 }
 
 /** キッカー表示（役を構成しない札の型番、降順） */
