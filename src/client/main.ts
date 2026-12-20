@@ -1,6 +1,6 @@
 // ロボット組み立てポーカー：画面（タイトル・テーブル・戦闘・結果・ラボ）
 import './style.css';
-import { CHASSIS, type Card, PARTS, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
+import { CHASSIS, type Card, PARTS, affinityOdds, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
 import { type Build, autoBuild, hasAllParts, remainingByPart } from '../rules/build';
 import { runBattle } from '../rules/battle';
 import { DEFAULT_TUNING, SLIDERS, type Tuning } from '../rules/params';
@@ -603,13 +603,22 @@ function checkProb() {
     if (d.some((c) => c.part === 'core' && c.suit === 'S')) hitCore++;
     if (new Set(d.filter((c) => c.part !== 'core').map((c) => c.part)).size === 4) hit4++;
   }
-  const pc = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const pc = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
   const four = ['rarm', 'larm', 'engine', 'armor'] as const;
+  const odds = affinityOdds();
   labOut = `<p class="sm">プール${POOL.length}枚から7枚（手札2＋場5）。${fmt(N)}回の試行と厳密値</p><div class="scroll"><table>
     <tr><th></th><th>試行</th><th>厳密値</th></tr>
     <tr><td>5部位すべてが含まれる</td><td><b>${pc(hit / N)}</b></td><td>${pc(probAllParts(PARTS))}</td></tr>
     <tr><td>コア以外の4部位（部位コンプリートの条件）</td><td><b>${pc(hit4 / N)}</b></td><td>${pc(probAllParts(four))}</td></tr>
     <tr><td>素体と同じスートのコアが含まれる</td><td><b>${pc(hitCore / N)}</b></td><td>${pc(7 / POOL.length)}</td></tr>
+  </table></div>
+  <h3>適正スートのパーツが集まる確率 <small>厳密値。同じ部位は1枠なので「装備できる枚数」で数える</small></h3>
+  <div class="scroll"><table>
+    <tr><th></th><th>ちょうど</th><th>以上</th></tr>
+    ${[1, 2, 3, 4, 5].map((k) => `<tr><td>適正パーツ ${k}枚</td><td>${pc(odds.exactly[k])}</td><td><b>${pc(odds.atLeast[k])}</b></td></tr>`).join('')}
+    <tr><td>適正パーツ4枚でコンプ（右腕・左腕・エンジン・装甲が全部適正スート）</td><td colspan="2"><b>${pc(odds.fourComplete)}</b></td></tr>
+    <tr><td>適正パーツ・コア込みでコンプ（5枠すべて適正スート）</td><td colspan="2"><b>${pc(odds.fiveComplete)}</b></td></tr>
+    <tr><td>スート関係なしで部位コンプ（コア以外の4部位）</td><td colspan="2"><b>${pc(probAllParts(four))}</b></td></tr>
   </table></div>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;

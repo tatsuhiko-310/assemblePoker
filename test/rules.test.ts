@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHASSIS, CHASSIS_DECK, POOL, PART_COUNT, probAllParts, PARTS, type Card, chassisByCode } from '../src/rules/cards';
+import { CHASSIS, CHASSIS_DECK, POOL, PART_COUNT, affinityOdds, probAllParts, PARTS, type Card, chassisByCode } from '../src/rules/cards';
 import { autoBuild, computeBuild, hasAllParts, isValidLoadout } from '../src/rules/build';
 import { runBattle } from '../src/rules/battle';
 import { DEFAULT_TUNING as T, PART_VALUES, BASE, BONUS_VALUES } from '../src/rules/params';
@@ -31,6 +31,25 @@ describe('パーツプールと素体', () => {
     const N = 40000;
     for (let i = 0; i < N; i++) if (hasAllParts(shuffle([...POOL], r.next).slice(0, 7))) hit++;
     expect(Math.abs(hit / N - exact)).toBeLessThan(0.01);
+  });
+});
+
+describe('適正スートの確率', () => {
+  it('厳密値：合計1・4部位コンプは0.78%・コア込みは0.078%', () => {
+    const o = affinityOdds();
+    expect(o.exactly.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+    expect(o.atLeast[1]).toBeCloseTo(0.8936, 3);
+    expect(o.fourComplete).toBeCloseTo(0.00781, 4);
+    expect(o.fiveComplete).toBeCloseTo(0.000779, 5);
+    // 試行と照合
+    const r = createRng(7);
+    const N = 40000;
+    let two = 0;
+    for (let i = 0; i < N; i++) {
+      const d = shuffle([...POOL], r.next).slice(0, 7).filter((c) => c.suit === 'H');
+      if (new Set(d.map((c) => c.part)).size >= 2) two++;
+    }
+    expect(Math.abs(two / N - o.atLeast[2])).toBeLessThan(0.01);
   });
 });
 

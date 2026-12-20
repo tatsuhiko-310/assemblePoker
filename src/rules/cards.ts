@@ -101,3 +101,36 @@ export function matchesAffinity(ch: Chassis, c: Card): boolean {
 export function affinityText(ch: Chassis): string {
   return `${SUIT_MARK[ch.suit]}パーツ1枚につき`;
 }
+
+/**
+ * 7枚（手札2＋場5）に、素体の適正スートのパーツがどれだけ集まるかの厳密値。
+ * 同じ部位のカードは1枠しか使えないので「装備できる適正パーツの枚数」＝適正スートで埋まる部位の数で数える。
+ */
+export function affinityOdds(draw = 7): { atLeast: number[]; exactly: number[]; fourComplete: number; fiveComplete: number } {
+  const perSuit = POOL.filter((c) => c.suit === 'S');
+  const nonCore = PARTS.filter((p) => p !== 'core');
+  const per = nonCore.map((p) => perSuit.filter((c) => c.part === p).length);
+  const cores = perSuit.filter((c) => c.part === 'core').length;
+  const others = POOL.length - perSuit.length;
+  const exactly = [0, 0, 0, 0, 0, 0];
+  let four = 0;
+  let five = 0;
+  const rec = (i: number, used: number, w: number, distinct: number, allFour: boolean) => {
+    if (i < per.length) {
+      for (let x = 0; x <= per[i]; x++) rec(i + 1, used + x, w * choose(per[i], x), distinct + (x > 0 ? 1 : 0), allFour && x > 0);
+      return;
+    }
+    for (let c = 0; c <= cores; c++) {
+      const n = used + c;
+      if (n > draw) continue;
+      const ww = w * choose(cores, c) * choose(others, draw - n);
+      exactly[distinct + (c > 0 ? 1 : 0)] += ww;
+      if (allFour) four += ww;
+      if (allFour && c > 0) five += ww;
+    }
+  };
+  rec(0, 0, 1, 0, true);
+  const total = choose(POOL.length, draw);
+  const ex = exactly.map((v) => v / total);
+  return { exactly: ex, atLeast: ex.map((_, k) => ex.slice(k).reduce((a, b) => a + b, 0)), fourComplete: four / total, fiveComplete: five / total };
+}
