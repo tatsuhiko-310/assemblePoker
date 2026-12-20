@@ -1,6 +1,6 @@
 // ロボットの組み立てと性能計算。すべて加算：S = S_base + ΣP_i + B_c + B_s + B_f
 import { type Card, type Chassis, PARTS, PART_COUNT, matchesAffinity } from './cards';
-import { BASE, BONUS_VALUES, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
+import { type AffinityTier, BASE, BONUS_VALUES, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
 
 export interface Build {
   /** 装備したカード（最大5枠。コアのみ2枚まで＝2枠） */
@@ -11,6 +11,8 @@ export interface Build {
   complete: boolean;
   suit: boolean;
   affinityCount: number;
+  /** 適正ボーナスの段階 */
+  affinityTier: AffinityTier;
   bonus: { complete: Stats; suit: Stats; affinity: Stats };
   rating: number;
 }
@@ -55,6 +57,24 @@ export function isValidLoadout(cards: Card[], ch?: Chassis): boolean {
 /** B_c：コアを除く4部位（右腕・左腕・エンジン・装甲）が揃っていれば成立。コアの有無は問わない */
 export const COMPLETE_PARTS = ['rarm', 'larm', 'engine', 'armor'] as const;
 
+function tierOf(count: number, fourAll: boolean, core: boolean): AffinityTier {
+  if (fourAll) return core ? 'full' : 'comp';
+  return Math.min(count, 4) as AffinityTier;
+}
+
+export function affinityBonus(tier: AffinityTier, t: Tuning): Stats {
+  return tier === 0 ? ZERO : scaleRed(addStats(ZERO, BONUS_VALUES.affinity[tier], t.affinity), t);
+}
+
+export function compBonus(t: Tuning): Stats {
+  return scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t);
+}
+
+export function suitBonus(n: number, t: Tuning): Stats {
+  const v = n >= 4 ? BONUS_VALUES.suit[4] : n >= 3 ? BONUS_VALUES.suit[3] : ZERO;
+  return scaleRed(addStats(ZERO, v, t.suitBonus), t);
+}
+
 export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
   const base = baseStats(ch, t);
   let parts = ZERO;
@@ -62,19 +82,20 @@ export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
   parts = scaleRed(parts, t);
   // B_c：コア以外の4部位が揃っている
   const complete = COMPLETE_PARTS.every((p) => cards.some((c) => c.part === p));
-  // B_s：装備したカードのスートが全て同じ（最少枚数あり）
-  const suit = cards.length >= t.suitMinCards && cards.every((c) => c.suit === cards[0].suit);
-  // B_f：適正に合致するカード1枚ごと
-  const affinityCount = cards.filter((c) => matchesAffinity(ch, c)).length;
+  // B_s：装備したカードのスートが全て同じ（最少枚数あり）。適正スートでの統一は B_f の段階で評価するので対象外
+  const suit = cards.length >= t.suitMinCards && cards.every((c) => c.suit === cards[0].suit) && cards[0].suit !== ch.suit;
+  // B_f：適正スートの装備枚数による段階
+  const affCards = cards.filter((c) => matchesAffinity(ch, c));
+  const affinityCount = affCards.length;
+  const affinityTier = tierOf(affinityCount, COMPLETE_PARTS.every((p) => affCards.some((c) => c.part === p)), affCards.some((c) => c.part === 'core'));
   const bComplete = complete ? scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t) : ZERO;
-  const bSuit = suit ? scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t) : ZERO;
-  const per = addStats(ZERO, BONUS_VALUES.affinity, t.affinity);
-  const bAff = scaleRed(addStats(ZERO, per, affinityCount), t);
+  const bSuit = suit ? suitBonus(cards.length, t) : ZERO;
+  const bAff = affinityBonus(affinityTier, t);
   let stats = addStats(base, parts);
   stats = addStats(stats, bComplete);
   stats = addStats(stats, bSuit);
   stats = addStats(stats, bAff);
-  return { cards, stats, base, parts, complete, suit, affinityCount, bonus: { complete: bComplete, suit: bSuit, affinity: bAff }, rating: rating(stats) };
+  return { cards, stats, base, parts, complete, suit, affinityCount, affinityTier, bonus: { complete: bComplete, suit: bSuit, affinity: bAff }, rating: rating(stats) };
 }
 
 const PART_BIT: Record<string, number> = { rarm: 0, larm: 1, engine: 2, armor: 3, core: 4 };
@@ -83,11 +104,14 @@ const PART_BIT: Record<string, number> = { rarm: 0, larm: 1, engine: 2, armor: 3
 function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
   const n = available.length;
   const baseR = rating(baseStats(ch, t));
-  const per = addStats(ZERO, BONUS_VALUES.affinity, t.affinity);
-  const affR = rating(scaleRed(per, t));
+  const tierR = (tier: AffinityTier) => rating(affinityBonus(tier, t));
+  const affTierR = [0, 1, 2, 3, 4, 4].map((k) => tierR(k as AffinityTier));
+  const affCompR = tierR('comp');
+  const affFullR = tierR('full');
   const compR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t));
-  const suitR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t));
-  const cardR = available.map((c) => rating(scaleRed(partValue(c), t)) + (matchesAffinity(ch, c) ? affR : 0));
+  const suitR = [0, 0, 0, 3, 4, 5].map((n) => rating(suitBonus(n, t)));
+  const isAff = available.map((c) => matchesAffinity(ch, c));
+  const cardR = available.map((c) => rating(scaleRed(partValue(c), t)));
   let best = -1;
   let bestR = -Infinity;
   let bestKey = '';
@@ -99,6 +123,9 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
     let r = baseR;
     let suit: string | null = null;
     let sameSuit = true;
+    let affN = 0;
+    let affMask = 0;
+    let affCore = false;
     for (let i = 0; i < n && ok; i++) {
       if (!(mask & (1 << i))) continue;
       const c = available[i];
@@ -112,11 +139,17 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
       }
       if (suit == null) suit = c.suit;
       else if (suit !== c.suit) sameSuit = false;
+      if (isAff[i]) {
+        affN++;
+        if (c.part === 'core') affCore = true;
+        else affMask |= 1 << PART_BIT[c.part];
+      }
       r += cardR[i];
     }
     if (!ok || count > 5) continue;
     if (partsMask === 15) r += compR;
-    if (sameSuit && count >= t.suitMinCards) r += suitR;
+    if (sameSuit && count >= t.suitMinCards && suit !== ch.suit) r += suitR[count];
+    r += affMask === 15 ? (affCore ? affFullR : affCompR) : affTierR[affN];
     if (r > bestR + 1e-9 || Math.abs(r - bestR) <= 1e-9) {
       const key = available
         .filter((_, i) => mask & (1 << i))

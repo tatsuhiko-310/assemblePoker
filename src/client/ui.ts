@@ -1,7 +1,7 @@
 // 表示用の部品
 import { type Card, type Chassis, PART_LABEL, SUIT_MAKER, SUIT_MARK, affinityText, kindLabel } from '../rules/cards';
 import { type Build, partValue } from '../rules/build';
-import { STAT_LABEL, type Stats, TENDENCY_LABEL } from '../rules/params';
+import { AFFINITY_TIER_LABEL, STAT_LABEL, type Stats, TENDENCY_LABEL } from '../rules/params';
 import { SUIT_COLOR } from './robot';
 
 export const esc = (s: unknown) =>
@@ -48,8 +48,8 @@ export function statsLine(s: Stats): string {
 export function bonusBadges(b: Build): string {
   const out: string[] = [];
   if (b.complete) out.push('<span class="bd comp">部位コンプリート</span>');
-  if (b.suit) out.push(`<span class="bd suit">スート統一 ${SUIT_MARK[b.cards[0].suit]}</span>`);
-  if (b.affinityCount) out.push(`<span class="bd aff">適正 ×${b.affinityCount}</span>`);
+  if (b.suit) out.push(`<span class="bd suit">スート統一 ${SUIT_MARK[b.cards[0].suit]}${b.cards.length}</span>`);
+  if (b.affinityTier !== 0) out.push(`<span class="bd aff ${typeof b.affinityTier === 'string' ? 'big' : ''}">${AFFINITY_TIER_LABEL[b.affinityTier]}</span>`);
   return out.join('');
 }
 
@@ -85,7 +85,10 @@ export const HELP_HTML = `
 <ul><li>5枠（右腕・左腕・エンジン・装甲・コア）。同じ部位は1つまで。</li>
 <li>装備が足りない部位は素体の素の性能のまま。装備ゼロでも普通に戦う。</li></ul>
 <h3>性能はすべて足し算</h3>
-<p>ステータス ＝ 素体ベース ＋ 装備 ＋ B_c（部位コンプリート：右腕・左腕・エンジン・装甲の4部位が揃う。コアは不要）＋ B_s（スート統一：装備が全部同じスート）＋ B_f（素体の適正に合うカード1枚ごと）</p>
+<p>ステータス ＝ 素体ベース ＋ 装備 ＋ B_c（部位コンプリート：右腕・左腕・エンジン・装甲の4部位が揃う。コアは不要）＋ B_s（スート統一：適正スート以外で、装備が全部同じスート。3枚／4枚）＋ B_f（適正：素体と同じスートの装備枚数で段階的に上がる）</p>
+<h3>役の強さは出やすさで決まる</h3>
+<p>手札2＋場5の7枚で成立する確率が低い役ほど、ボーナスが大きくなります。</p>
+<div class="scroll"><table><tr><th>役</th><th>成立確率</th></tr><tr><td>適正 1枚</td><td>89%</td></tr><tr><td>適正 2枚</td><td>54%</td></tr><tr><td>部位コンプ（スート関係なし）</td><td>49%</td></tr><tr><td>適正 3枚</td><td>17%</td></tr><tr><td>適正 4枚</td><td>2.1%</td></tr><tr><td>適正コンプ（コア以外の4部位がすべて適正）</td><td>0.78%</td></tr><tr><td>適正フルコンプ（5枠すべて適正）</td><td>0.078%</td></tr></table></div>
 <ul><li>機動：ATBゲージの溜まる速さ／火力：1回のダメージ／体力：耐久／軽減：被ダメージから固定で引く</li>
 <li>ダメージ ＝ 火力 − 軽減。戦闘に命中率やクリティカルはなく、カードを開いた時点で勝敗は決まっています（3人以上のときの狙う相手だけはランダム）。</li></ul>
 <h3>スート＝規格メーカー</h3>

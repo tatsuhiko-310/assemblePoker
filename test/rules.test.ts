@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHASSIS, CHASSIS_DECK, POOL, PART_COUNT, affinityOdds, probAllParts, PARTS, type Card, chassisByCode } from '../src/rules/cards';
 import { autoBuild, computeBuild, hasAllParts, isValidLoadout } from '../src/rules/build';
 import { runBattle } from '../src/rules/battle';
-import { DEFAULT_TUNING as T, PART_VALUES, BASE, BONUS_VALUES } from '../src/rules/params';
+import { DEFAULT_TUNING as T, PART_VALUES, BASE, BONUS_VALUES, rating } from '../src/rules/params';
 import { createRng, shuffle } from '../src/rules/random';
 
 const find = (suit: string, part: string, kind: string, nth = 0) => POOL.filter((c) => c.suit === suit && c.part === part && c.kind === kind)[nth];
@@ -64,12 +64,27 @@ describe('組み立て', () => {
     const cards: Card[] = [find('H', 'rarm', 'A'), find('H', 'larm', 'B'), find('H', 'engine', 'A'), find('H', 'armor', 'B'), find('H', 'core', 'core')];
     const b = computeBuild(cards, ch, T);
     expect(b.complete).toBe(true);
-    expect(b.suit).toBe(true);
+    // 適正スートでの統一は B_s ではなく B_f（適正フルコンプ）で評価する
+    expect(b.suit).toBe(false);
     expect(b.affinityCount).toBe(5);
-    const expectMob = BASE.standard.mob + 3 + 1 + 5 + 0 + 2 + 3 + 3 + 5 * BONUS_VALUES.affinity.mob;
+    expect(b.affinityTier).toBe('full');
+    const expectMob = BASE.standard.mob + 3 + 1 + 5 + 0 + 2 + BONUS_VALUES.complete.mob + BONUS_VALUES.affinity.full.mob;
     expect(b.stats.mob).toBe(expectMob);
-    const expectRed = BASE.standard.red + PART_VALUES.armor.B.red + PART_VALUES.core.red + 1 + 1 + 5 * BONUS_VALUES.affinity.red;
+    const expectRed = BASE.standard.red + PART_VALUES.armor.B.red + PART_VALUES.core.red + BONUS_VALUES.complete.red + BONUS_VALUES.affinity.full.red;
     expect(b.stats.red).toBe(expectRed);
+  });
+  it('出やすさに応じた強さ：珍しい役ほどボーナスが大きい', () => {
+    const r = (k: keyof typeof BONUS_VALUES.affinity) => rating(BONUS_VALUES.affinity[k]);
+    const order = [r(1), r(2), r(3), r(4), r('comp'), r('full')];
+    for (let i = 1; i < order.length; i++) expect(order[i]).toBeGreaterThan(order[i - 1]);
+    // 適正の段階：2枚は 1枚ごとの加算ではなく段階
+    const two = computeBuild([find('H', 'rarm', 'A'), find('H', 'larm', 'A')], ch, T);
+    expect(two.affinityTier).toBe(2);
+    expect(two.bonus.affinity).toEqual(BONUS_VALUES.affinity[2]);
+    // 適正スート以外の4枚統一は B_s（4枚）
+    const s4 = computeBuild([find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('S', 'engine', 'A'), find('S', 'armor', 'A')], ch, T);
+    expect(s4.suit).toBe(true);
+    expect(s4.bonus.suit).toEqual(BONUS_VALUES.suit[4]);
   });
   it('装備ゼロでも素の性能で戦える', () => {
     const b = computeBuild([], ch, T);

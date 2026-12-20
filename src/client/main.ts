@@ -1,9 +1,9 @@
 // ロボット組み立てポーカー：画面（タイトル・テーブル・戦闘・結果・ラボ）
 import './style.css';
 import { CHASSIS, type Card, PARTS, affinityOdds, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
-import { type Build, autoBuild, hasAllParts, remainingByPart } from '../rules/build';
+import { type Build, affinityBonus, autoBuild, compBonus, hasAllParts, remainingByPart } from '../rules/build';
 import { runBattle } from '../rules/battle';
-import { DEFAULT_TUNING, SLIDERS, type Tuning } from '../rules/params';
+import { type AffinityTier, DEFAULT_TUNING, SLIDERS, type Stats, type Tuning, rating } from '../rules/params';
 import { createRng, shuffle } from '../rules/random';
 import { Table, type TableState } from '../game/table';
 import { decide, visibleBoard } from '../game/bot';
@@ -530,10 +530,10 @@ function runFx(kind: string) {
       badge('comp', '部位コンプリート');
       break;
     case 'suit':
-      badge('suit', `スート統一 ${SUIT_MARK.S}`);
+      badge('suit', `スート統一 ${SUIT_MARK.S}4`);
       break;
     case 'affinity':
-      badge('aff', '適正 ×3');
+      badge('aff', '適正 3');
       break;
     case 'equip': {
       const body = a.querySelector<HTMLElement>('.fbody')!;
@@ -606,20 +606,22 @@ function checkProb() {
   const pc = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
   const four = ['rarm', 'larm', 'engine', 'armor'] as const;
   const odds = affinityOdds();
+  const bR = (v: Stats) => num(Math.round(rating(v) * 10) / 10);
   labOut = `<p class="sm">プール${POOL.length}枚から7枚（手札2＋場5）。${fmt(N)}回の試行と厳密値</p><div class="scroll"><table>
     <tr><th></th><th>試行</th><th>厳密値</th></tr>
     <tr><td>5部位すべてが含まれる</td><td><b>${pc(hit / N)}</b></td><td>${pc(probAllParts(PARTS))}</td></tr>
     <tr><td>コア以外の4部位（部位コンプリートの条件）</td><td><b>${pc(hit4 / N)}</b></td><td>${pc(probAllParts(four))}</td></tr>
     <tr><td>素体と同じスートのコアが含まれる</td><td><b>${pc(hitCore / N)}</b></td><td>${pc(7 / POOL.length)}</td></tr>
   </table></div>
-  <h3>適正スートのパーツが集まる確率 <small>厳密値。同じ部位は1枠なので「装備できる枚数」で数える</small></h3>
+  <h3>適正スートのパーツが集まる確率と強さ <small>厳密値。同じ部位は1枠なので「装備できる枚数」で数える。ボーナスは評価値（今のパラメータ）</small></h3>
   <div class="scroll"><table>
-    <tr><th></th><th>ちょうど</th><th>以上</th></tr>
-    ${[1, 2, 3, 4, 5].map((k) => `<tr><td>適正パーツ ${k}枚</td><td>${pc(odds.exactly[k])}</td><td><b>${pc(odds.atLeast[k])}</b></td></tr>`).join('')}
-    <tr><td>適正パーツ4枚でコンプ（右腕・左腕・エンジン・装甲が全部適正スート）</td><td colspan="2"><b>${pc(odds.fourComplete)}</b></td></tr>
-    <tr><td>適正パーツ・コア込みでコンプ（5枠すべて適正スート）</td><td colspan="2"><b>${pc(odds.fiveComplete)}</b></td></tr>
-    <tr><td>スート関係なしで部位コンプ（コア以外の4部位）</td><td colspan="2"><b>${pc(probAllParts(four))}</b></td></tr>
-  </table></div>`;
+    <tr><th></th><th>ちょうど</th><th>以上</th><th>ボーナス</th></tr>
+    ${[1, 2, 3, 4].map((k) => `<tr><td>適正パーツ ${k}枚</td><td>${pc(odds.exactly[k])}</td><td><b>${pc(odds.atLeast[k])}</b></td><td>${bR(affinityBonus(k as AffinityTier, tuning))}</td></tr>`).join('')}
+    <tr><td>適正コンプ（右腕・左腕・エンジン・装甲がすべて適正スート）</td><td></td><td><b>${pc(odds.fourComplete)}</b></td><td>${bR(affinityBonus('comp', tuning))}</td></tr>
+    <tr><td>適正フルコンプ（コア込みで5枠すべて適正スート）</td><td></td><td><b>${pc(odds.fiveComplete)}</b></td><td>${bR(affinityBonus('full', tuning))}</td></tr>
+    <tr><td>部位コンプ（スート関係なし・コア以外の4部位）</td><td></td><td><b>${pc(probAllParts(four))}</b></td><td>${bR(compBonus(tuning))}</td></tr>
+  </table></div>
+  <p class="sm">ボーナスは「成立確率 p に対して評価値 ≒ 5 × log2(1/p)」を目安に置いています。適正コンプ・フルコンプには部位コンプのボーナスも加算されます。</p>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;
 }
@@ -633,6 +635,7 @@ function checkOrder() {
   let comp = 0;
   let suit = 0;
   let coreIn = 0;
+  const byRole: Record<string, { n: number; win: number }> = {};
   let timeouts = 0;
   for (let k = 0; k < N; k++) {
     const { builds, battle } = dealLab(100000 + k, 2);
@@ -647,8 +650,26 @@ function checkOrder() {
       if (x.suit) suit++;
       if (x.cards.some((c) => c.part === 'core')) coreIn++;
     }
+    builds.forEach((x, i) => {
+      const keys = [`aff:${x.affinityTier}`];
+      if (x.complete) keys.push('comp');
+      if (x.suit) keys.push(`suit:${x.cards.length}`);
+      for (const key of keys) {
+        const row = (byRole[key] ??= { n: 0, win: 0 });
+        row.n++;
+        if (battle.winner === i) row.win++;
+      }
+    });
   }
   const pct = (v: number, d: number) => `${((v / d) * 100).toFixed(1)}%`;
+  const roleName: Record<string, string> = {
+    'aff:0': '適正なし', 'aff:1': '適正 1', 'aff:2': '適正 2', 'aff:3': '適正 3', 'aff:4': '適正 4', 'aff:comp': '適正コンプ', 'aff:full': '適正フルコンプ',
+    comp: '部位コンプ', 'suit:3': 'スート統一 3枚', 'suit:4': 'スート統一 4枚',
+  };
+  const roleRows = Object.keys(roleName)
+    .filter((k) => byRole[k])
+    .map((k) => `<tr><td>${roleName[k]}</td><td>${pct(byRole[k].n, N * 2)}</td><td>${pct(byRole[k].win, byRole[k].n)}</td></tr>`)
+    .join('');
   labOut = `<div class="scroll"><table>
     <tr><td>評価値が高い方が戦闘でも勝つ割合</td><td><b>${pct(higher, N - equal)}</b></td></tr>
     <tr><td>評価値が完全に同じだった割合</td><td>${pct(equal, N)}</td></tr>
@@ -658,7 +679,10 @@ function checkOrder() {
     <tr><td>部位コンプリートの成立率（機体あたり）</td><td>${pct(comp, N * 2)}</td></tr>
     <tr><td>スート統一の成立率</td><td>${pct(suit, N * 2)}</td></tr>
     <tr><td>コアを組み込めた率</td><td>${pct(coreIn, N * 2)}</td></tr>
-  </table></div><p class="sm">${fmt(N)}回の2人戦（現在のパラメータ）。評価値は自動組み立ての指標で、戦闘の勝敗とは別物です。この差が大きいほど「数値上強そうでも相性で負ける」場面が多くなります。</p>`;
+  </table></div>
+  <h3>役ごとの出現率と2人戦の勝率 <small>自動組み立てが実際に選んだ役</small></h3>
+  <div class="scroll"><table><tr><th>役</th><th>出現率</th><th>勝率</th></tr>${roleRows}</table></div>
+  <p class="sm">${fmt(N)}回の2人戦（現在のパラメータ）。評価値は自動組み立ての指標で、戦闘の勝敗とは別物です。この差が大きいほど「数値上強そうでも相性で負ける」場面が多くなります。</p>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;
 }

@@ -32,13 +32,45 @@ export const PART_VALUES = {
   core: { mob: 2, fire: 2, hp: 12, red: 1 },
 } as const;
 
-/** ボーナスの加算値（倍率はスライダー） */
+/**
+ * ボーナスの加算値（倍率はスライダー）。
+ * 出やすさに応じて強さを決める：7枚（手札2＋場5）での成立確率 p に対し、
+ * 評価値で およそ 5 × log2(1/p) になるように置いた（コメントの % は成立確率、[ ] は評価値）。
+ */
 export const BONUS_VALUES = {
-  complete: { mob: 3, fire: 4, hp: 25, red: 1 },
-  suit: { mob: 3, fire: 4, hp: 25, red: 1 },
-  /** 素体の適正スートに合うカード1枚ごと（大きめ） */
-  affinity: { mob: 2, fire: 3, hp: 10, red: 1 },
+  /** B_c 部位コンプリート：コア以外の4部位 48.8% [5] */
+  complete: { mob: 1, fire: 2, hp: 10, red: 0 },
+  /** B_s スート統一（適正スート以外）：装備がすべて同じスートで3枚 約46%（揃えると2枠空く）[7]／4枚 約2.3% [27] */
+  suit: {
+    3: { mob: 2, fire: 2, hp: 20, red: 0 },
+    4: { mob: 6, fire: 8, hp: 50, red: 2 },
+  },
+  /** B_f 適正：素体のスートの装備枚数で段階が上がる（1枚ごとの加算ではない） */
+  affinity: {
+    /** 1枚以上 89.4% [1] */
+    1: { mob: 0, fire: 0, hp: 10, red: 0 },
+    /** 2枚以上 53.6% [4.5] */
+    2: { mob: 1, fire: 2, hp: 5, red: 0 },
+    /** 3枚以上 16.5% [13] */
+    3: { mob: 3, fire: 4, hp: 20, red: 1 },
+    /** 4枚（コア込み）2.1% [28] */
+    4: { mob: 6, fire: 8, hp: 60, red: 2 },
+    /** 適正コンプ：右腕・左腕・エンジン・装甲がすべて適正スート 0.78% [35] */
+    comp: { mob: 7, fire: 10, hp: 70, red: 3 },
+    /** 適正フルコンプ：コアも含めて5枠すべて適正スート 0.078% [52] */
+    full: { mob: 11, fire: 15, hp: 105, red: 4 },
+  },
 } as const;
+
+export type AffinityTier = 0 | 1 | 2 | 3 | 4 | 'comp' | 'full';
+export const AFFINITY_TIER_LABEL: Record<Exclude<AffinityTier, 0>, string> = {
+  1: '適正 1',
+  2: '適正 2',
+  3: '適正 3',
+  4: '適正 4',
+  comp: '適正コンプ',
+  full: '適正フルコンプ',
+};
 
 /** 自動組み立ての評価値 = Σ ステータス × 重み（加算式なので最大値は一意） */
 export const RATING_WEIGHT: Stats = { mob: 1, fire: 1.5, hp: 0.1, red: 2 };
@@ -104,9 +136,9 @@ export const SLIDERS: SliderDef[] = [
   { key: 'baseScale', label: '素体ベース値の倍率', priority: '高', min: 0.3, max: 2, step: 0.05, note: '強いと「どうせ同じ」、弱いと実質ペナルティ' },
   { key: 'startingChips', label: '初期持ち点（BB 200）', priority: '高', min: 1000, max: 20000, step: 200, note: '高いほど降りて待つのが最適解になる' },
   { key: 'reductionScale', label: '軽減値の大きさ', priority: '高', min: 0, max: 3, step: 0.1, note: '機動型と火力型の釣り合い' },
-  { key: 'completeBonus', label: 'B_c コンプリートボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '約28%で出る役の価値' },
-  { key: 'suitBonus', label: 'B_s スート統一ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: 'レア役の見返り' },
-  { key: 'affinity', label: 'B_f 適正ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '素体のスートに合うカード1枚ごと' },
+  { key: 'completeBonus', label: 'B_c コンプリートボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '約49%で出る役の価値（既定は評価値+5）' },
+  { key: 'suitBonus', label: 'B_s スート統一ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '適正スート以外で装備をすべて同じスートに（3枚／4枚の2段階）' },
+  { key: 'affinity', label: 'B_f 適正ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '適正スートの装備枚数で段階的に上がる（1〜4枚・適正コンプ・フルコンプ）' },
   { key: 'gaugeCoef', label: '機動 → ゲージ速度', priority: '中', min: 2, max: 20, step: 0.5, note: '戦闘の尺とテンポ' },
   { key: 'tendencySpread', label: '軽量/標準/重装のベース差', priority: '低', min: 0, max: 2.5, step: 0.1, note: '回ごとの戦闘の雰囲気' },
   { key: 'tieJitter', label: '同格時の揺らぎ幅', priority: '低', min: 0.005, max: 0.2, step: 0.005, note: '引き分けの決着のつき方' },
