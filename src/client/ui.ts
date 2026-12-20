@@ -90,13 +90,13 @@ export const HELP_HTML = `
 <h3>スート＝規格メーカー</h3>
 <p>♠ 軍用規格 ／ ♥ 民生規格 ／ ♦ 競技規格 ／ ♣ 重工規格</p>`;
 
-const SLOT_ORDER: { key: string; part: Card['part']; label: string }[] = [
-  { key: 'armor', part: 'armor', label: '装甲' },
-  { key: 'rarm', part: 'rarm', label: '右腕' },
-  { key: 'larm', part: 'larm', label: '左腕' },
-  { key: 'engine', part: 'engine', label: 'エンジン' },
-  { key: 'core1', part: 'core', label: 'コア' },
-  { key: 'core2', part: 'core', label: 'コア' },
+const SLOT_ORDER: { key: string; part: Card['part']; label: string; no: number }[] = [
+  { key: 'armor', part: 'armor', label: '装甲', no: 1 },
+  { key: 'rarm', part: 'rarm', label: '右腕', no: 2 },
+  { key: 'larm', part: 'larm', label: '左腕', no: 3 },
+  { key: 'engine', part: 'engine', label: 'エンジン', no: 4 },
+  { key: 'core1', part: 'core', label: 'コア', no: 5 },
+  { key: 'core2', part: 'core', label: 'コア', no: 5 },
 ];
 
 /**
@@ -118,7 +118,7 @@ export function partLayoutHtml(cards: Card[], opt: (c: Card) => { cls?: string; 
     const inner = list.length
       ? list.map((c, k) => cardHtml(c, { ...opt(c), cls: `${opt(c).cls ?? ''} st${Math.min(k, 2)}` })).join('')
       : `<div class="pc slot"><span>${s.label}</span></div>`;
-    return `<div class="pslot s-${s.key} ${list.length > 1 ? 'multi' : ''}"><div class="pstack">${inner}${list.length > 1 ? `<i class="pcount">×${list.length}</i>` : ''}</div></div>`;
+    return `<div class="pslot s-${s.key} ${list.length > 1 ? 'multi' : ''}"><i class="callout"><b>${s.no}</b>${s.label}</i><div class="pstack">${inner}${list.length > 1 ? `<i class="pcount">×${list.length}</i>` : ''}</div></div>`;
   };
-  return `<div class="playout">${SLOT_ORDER.map(cell).join('')}${hidden ? `<div class="phid">未公開 ${hidden}枚</div>` : ''}</div>`;
+  return `<div class="playout"><i class="cl-v"></i><i class="dim-w"><span>5 SLOTS</span></i>${SLOT_ORDER.map(cell).join('')}${hidden ? `<div class="phid">未公開 ${hidden}枚</div>` : ''}</div>`;
 }

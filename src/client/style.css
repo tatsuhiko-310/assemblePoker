@@ -115,10 +115,30 @@ main { padding: 0 16px 40px; }
 .rules ul, .sheet ul { padding-left: 1.2em; }
 
 /* ── テーブル（楕円） ── */
-.tbl { background: #12355a; color: #fff; min-height: 100vh; padding-bottom: 16px; overflow-x: clip; }
+.tbl { background: #0d2c52; color: #fff; min-height: 100vh; padding-bottom: 16px; overflow-x: clip; }
 .tbl .ghost { color: #fff; }
-.oval { position: relative; height: min(118vw, 600px); margin: 70px 44px 18px; border-radius: 46% / 32%; border: 12px solid var(--rim);
-  background: radial-gradient(ellipse at 50% 45%, var(--felt), var(--felt2)); box-shadow: inset 0 0 40px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.4); }
+.oval { --bp: #1c5ea6; --ln: rgba(255,255,255,.9); position: relative; height: min(128vw, 640px); margin: 70px 44px 18px; border-radius: 6px;
+  background-color: var(--bp);
+  background-image:
+    linear-gradient(rgba(255,255,255,.2) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.2) 1px, transparent 1px),
+    linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px);
+  background-size: 60px 60px, 60px 60px, 12px 12px, 12px 12px; background-position: -1px -1px;
+  border: 2px solid #e8eef6; box-shadow: 0 0 0 6px #163e6e, 0 10px 26px rgba(0,0,0,.45); }
+/* 図面の内枠 */
+.oval::before { content: ''; position: absolute; inset: 8px; border: 1.5px solid var(--ln); pointer-events: none; }
+/* 図面の表題欄（素体） */
+.tblock { position: absolute; left: 8px; right: 8px; bottom: 8px; display: grid; grid-template-columns: 1fr auto; border-top: 1.5px solid var(--ln); z-index: 1; }
+.tblock .dwg { border-left: 1.5px solid var(--ln); display: grid; place-content: center; padding: 0 10px; text-align: center; line-height: 1.1; }
+.tblock .dwg small { font: 700 9px var(--d); letter-spacing: .1em; opacity: .75; }
+.tblock .dwg b { font-size: 18px; }
+.chs.bp { background: none; color: #fff; box-shadow: none; border: 0; border-radius: 0; min-width: 0; padding: 0; text-align: left;
+  display: grid; grid-template-columns: auto 1fr; grid-template-areas: "code cn" "ca ca" "ct ct"; }
+.chs.bp > div { padding: 2px 8px; }
+.chs.bp .code { grid-area: code; color: #fff; font-size: 15px; border-right: 1.5px solid var(--ln); display: grid; place-items: center; }
+.chs.bp .cn { grid-area: cn; font-size: 15px; }
+.chs.bp .ca { grid-area: ca; justify-content: flex-start; border-top: 1px solid rgba(255,255,255,.55); }
+.chs.bp .ct { grid-area: ct; color: rgba(255,255,255,.8); border-top: 1px solid rgba(255,255,255,.55); font-size: 11px; }
+.chs.bp .bz { background: #fff; color: var(--bp); }
 .seat { position: absolute; display: grid; justify-items: center; z-index: 3; width: 112px; transform: translate(-50%, -50%); }
 .seat.pos-t { left: 50%; top: 0; }
 .seat.pos-tl { left: 22%; top: 6%; }
@@ -138,16 +158,34 @@ main { padding: 0 16px 40px; }
 .lastact { margin-top: 3px; background: rgba(0,0,0,.45); border-radius: 8px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .betchip span { display: inline-block; background: #fff; color: #141618; font: 700 13px var(--d); padding: 0 9px; border-radius: 10px; border: 2px dashed var(--red); }
 .seat .betchip { position: absolute; top: 100%; margin-top: 4px; }
-.betchip.mine { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); }
-.tcenter { position: absolute; inset: 17% 6% 7%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
-.pot { font-size: 14px; background: rgba(0,0,0,.3); padding: 2px 14px; border-radius: 14px; display: flex; gap: 8px; align-items: baseline; }
+.betchip.mine { position: absolute; bottom: 98px; left: 50%; transform: translateX(-50%); }
+.tcenter { position: absolute; inset: 15% 6% 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.pot { font-size: 14px; background: rgba(13,44,82,.7); border: 1px solid rgba(255,255,255,.6); padding: 2px 14px; border-radius: 4px; display: flex; gap: 8px; align-items: baseline; }
 .pot b { font-size: 18px; color: var(--hz); }
 .pot small { font-size: 11px; opacity: .8; }
 /* 場のカード：部位ごとの定位置（機体の形） */
-.playout { display: grid; grid-template-columns: repeat(4, 46px); grid-template-areas: ". ar ar ." "ra ra la la" "en en c1 c2"; gap: 5px 6px; position: relative; }
+.playout { display: grid; grid-template-columns: repeat(4, 56px); grid-template-areas: ". ar ar ." "ra ra la la" "en en c1 c2"; gap: 20px 8px; position: relative; padding-top: 16px; margin-top: 8px; }
+/* 中心線（一点鎖線）と寸法線 */
+.playout .cl-v { position: absolute; left: 50%; top: -6px; bottom: -6px; width: 0; border-left: 1px dashed rgba(255,255,255,.5); pointer-events: none; }
+.playout .dim-w { position: absolute; left: 0; right: 0; top: -8px; height: 0; border-top: 1px solid rgba(255,255,255,.7); pointer-events: none; }
+.playout .dim-w::before, .playout .dim-w::after { content: ''; position: absolute; top: -5px; height: 9px; border-left: 1px solid rgba(255,255,255,.7); }
+.playout .dim-w::before { left: 0; }
+.playout .dim-w::after { right: 0; }
+.playout .dim-w span { position: absolute; left: 50%; top: -8px; transform: translateX(-50%); background: var(--bp); padding: 0 6px; font: 700 10px var(--d); letter-spacing: .1em; }
+/* 部位の引き出し番号 */
+.callout { position: absolute; top: -16px; font-style: normal; font-size: 10px; font-weight: 700; white-space: nowrap; display: flex; align-items: center; gap: 3px; opacity: .95; }
+.callout b { font: 700 italic 13px var(--d); }
+.pslot { position: relative; }
+.s-engine .callout { left: 0; }
+/* 腕は横から引き出し線 */
+.s-rarm .callout, .s-larm .callout { top: 50%; transform: translateY(-50%); }
+.s-rarm .callout { left: -6px; }
+.s-larm .callout { right: -6px; flex-direction: row-reverse; }
+.s-rarm .callout::after, .s-larm .callout::after { content: ''; width: 12px; border-top: 1px solid rgba(255,255,255,.8); }
+.s-armor .callout, .s-core1 .callout, .s-core2 .callout { left: 50%; transform: translateX(-50%); }
 .pslot { display: flex; justify-content: center; }
 .pstack { display: flex; position: relative; }
-.pslot .pc { width: 44px; }
+.pslot .pc { width: 52px; }
 .s-armor { grid-area: ar; }
 .s-rarm { grid-area: ra; justify-content: flex-end; }
 .s-larm { grid-area: la; justify-content: flex-start; }
@@ -160,8 +198,9 @@ main { padding: 0 16px 40px; }
 .pslot .pc.st1 { transform: translateY(4px); }
 .pslot .pc.st2 { transform: translateY(8px); }
 .pc.slot { align-items: center; justify-content: center; }
-.pc.slot span { font-size: 10px; font-weight: 800; color: rgba(255,255,255,.55); writing-mode: horizontal-tb; }
-.phid { position: absolute; right: -4px; bottom: -18px; font-size: 11px; opacity: .8; white-space: nowrap; }
+.pc.slot span { display: none; }
+.pslot .pc.slot { background: repeating-linear-gradient(45deg, rgba(255,255,255,.22) 0 1px, transparent 1px 6px); border: 1.5px solid rgba(255,255,255,.75); border-radius: 3px; }
+.phid { position: absolute; right: -4px; bottom: -17px; font-size: 11px; opacity: .8; white-space: nowrap; }
 .respanel { background: rgba(255,255,255,.95); color: #141618; border-radius: 12px; padding: 10px 14px; text-align: center; display: grid; gap: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .respanel small { color: #555; }
 

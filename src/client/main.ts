@@ -194,11 +194,11 @@ function tableScreen(t: Table): string {
         .map((_, k) => seatHtml(t, k + 1, pos[k]))
         .join('')}
       <div class="tcenter">
-        ${chassisHtml(ch, 'reveal')}
         <div class="pot">ポット <b>${fmt(t.pot())}</b><small>${s.phase === 'bet' ? street : ''}</small></div>
         <div class="board">${boardHtml}</div>
         ${resultPanel(t)}
       </div>
+      <div class="tblock">${chassisHtml(ch, 'bp reveal')}<div class="dwg"><small>SHEET</small><b>${String(s.handNo).padStart(2, '0')}/${s.tuning.handCount}</b></div></div>
       ${me.bet ? `<div class="betchip mine"><span>${fmt(me.bet)}</span></div>` : ''}
     </div>
     <section class="mine-area ${s.toAct === 0 ? 'turn' : ''} ${me.folded || me.out ? 'dim' : ''}">
