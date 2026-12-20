@@ -25,10 +25,11 @@ export const BASE: Record<Tendency, Stats> = {
 
 /** 装備1枚の加算値。A=高機動型 B=高火力型（装甲は B=高体力高軽減） */
 export const PART_VALUES = {
-  rarm: { A: { mob: 3, fire: 3, hp: 0, red: 0 }, B: { mob: 1, fire: 7, hp: 0, red: 0 } },
-  larm: { A: { mob: 3, fire: 3, hp: 0, red: 0 }, B: { mob: 1, fire: 7, hp: 0, red: 0 } },
-  engine: { A: { mob: 5, fire: 1, hp: 0, red: 0 }, B: { mob: 1, fire: 4, hp: 0, red: 0 } },
-  armor: { A: { mob: 3, fire: 0, hp: 20, red: 1 }, B: { mob: 0, fire: 0, hp: 45, red: 4 } },
+  // A型と B型ではっきり性格が分かれるように振り切る（B型の武装・装甲は機動が下がる）
+  rarm: { A: { mob: 6, fire: 2, hp: 0, red: 0 }, B: { mob: -1, fire: 7, hp: 0, red: 0 } },
+  larm: { A: { mob: 6, fire: 2, hp: 0, red: 0 }, B: { mob: -1, fire: 7, hp: 0, red: 0 } },
+  engine: { A: { mob: 8, fire: 0, hp: 0, red: 0 }, B: { mob: 0, fire: 5, hp: 5, red: 0 } },
+  armor: { A: { mob: 4, fire: 0, hp: 20, red: 1 }, B: { mob: -2, fire: 0, hp: 45, red: 4 } },
   core: { mob: 2, fire: 2, hp: 12, red: 1 },
 } as const;
 
@@ -90,6 +91,8 @@ export interface Tuning {
   affinity: number;
   /** 機動 → ATB ゲージ速度（%/秒 = 機動 × 係数） */
   gaugeCoef: number;
+  /** A型（高機動）と B型（高火力）の差：両者の平均からの差分の倍率。0 で同じ性能 */
+  kindSpread: number;
   /** 軽量 / 標準 / 重装のベース差（標準からの差分の倍率） */
   tendencySpread: number;
   /** 同格時の揺らぎ幅（行動間隔に ±この割合） */
@@ -113,6 +116,7 @@ export const DEFAULT_TUNING: Tuning = {
   suitBonus: 1,
   affinity: 1,
   gaugeCoef: 8,
+  kindSpread: 1,
   tendencySpread: 1,
   tieJitter: 0.03,
   handCount: 10,
@@ -140,6 +144,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'suitBonus', label: 'B_s スート統一ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '適正スート以外で装備をすべて同じスートに（3枚／4枚の2段階）' },
   { key: 'affinity', label: 'B_f 適正ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '適正スートの装備枚数で段階的に上がる（1〜4枚・適正コンプ・フルコンプ）' },
   { key: 'gaugeCoef', label: '機動 → ゲージ速度', priority: '中', min: 2, max: 20, step: 0.5, note: '戦闘の尺とテンポ' },
+  { key: 'kindSpread', label: 'A型／B型の性能差', priority: '中', min: 0, max: 2, step: 0.1, note: '機体の性格（速い・重火力・硬い）の分かれ方' },
   { key: 'tendencySpread', label: '軽量/標準/重装のベース差', priority: '低', min: 0, max: 2.5, step: 0.1, note: '回ごとの戦闘の雰囲気' },
   { key: 'tieJitter', label: '同格時の揺らぎ幅', priority: '低', min: 0.005, max: 0.2, step: 0.005, note: '引き分けの決着のつき方' },
   { key: 'handCount', label: '1ゲームのハンド数', priority: '低', min: 3, max: 20, step: 1, note: '1プレイの長さ' },

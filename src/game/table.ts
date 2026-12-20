@@ -1,6 +1,6 @@
 // テーブル進行：テキサスホールデム準拠のベッティング（2〜5人・サイドポット・脱落）と、
 // ショーダウンでの自動組み立て → ATB 戦闘 → ポット配分。状態はプレーンな JSON。
-import { type Card, CHASSIS, CHASSIS_DECK, type Chassis, POOL } from '../rules/cards';
+import { type Card, CHASSIS, CHASSIS_DECK, type Chassis, POOL, chassisByCode } from '../rules/cards';
 import { type Build, autoBuild } from '../rules/build';
 import { type BattleResult, runBattle } from '../rules/battle';
 import { createRng, shuffle } from '../rules/random';
@@ -20,6 +20,8 @@ export interface SeatState {
   committed: number;
   acted: boolean;
   lastAction: string | null;
+  /** このハンドで配られた自分の素体（公開情報） */
+  chassis: string;
 }
 
 export interface Award {
@@ -45,8 +47,6 @@ export interface TableState {
   handNo: number;
   rngState: number;
   button: number;
-  chassisDeck: string[];
-  chassis: string;
   board: Card[];
   street: number; // 0=プリフロップ 1=フロップ 2=ターン 3=リバー
   seats: SeatState[];
@@ -57,7 +57,7 @@ export interface TableState {
   bbSeat: number;
   result: HandResult | null;
   log: { hand: number; text: string }[];
-  history: { hand: number; chassis: string; winners: number[]; kind: 'fold' | 'battle'; pot: number }[];
+  history: { hand: number; chassis: string[]; winners: number[]; kind: 'fold' | 'battle'; pot: number }[];
 }
 
 export interface Legal {
@@ -86,8 +86,6 @@ export class Table {
       handNo: 0,
       rngState: seed >>> 0,
       button: -1,
-      chassisDeck: [],
-      chassis: CHASSIS[0].code,
       board: [],
       street: 0,
       seats: names.map((n) => ({
@@ -102,6 +100,7 @@ export class Table {
         committed: 0,
         acted: false,
         lastAction: null,
+        chassis: CHASSIS[0].code,
       })),
       toAct: null,
       currentBet: 0,
@@ -124,8 +123,9 @@ export class Table {
     return v;
   }
 
-  get chassis(): Chassis {
-    return CHASSIS.find((c) => c.code === this.s.chassis)!;
+  /** その席の素体 */
+  chassisOf(i: number): Chassis {
+    return chassisByCode(this.s.seats[i].chassis);
   }
 
   private say(text: string) {
@@ -166,9 +166,15 @@ export class Table {
     s.street = 0;
     // ディーラーボタンを左隣（次の生存席）へ
     s.button = this.next(s.button, this.alive);
-    // 素体デッキ：8枚を使い切ったら作り直す
-    if (!s.chassisDeck.length) s.chassisDeck = shuffle([...CHASSIS_DECK], () => this.rand());
-    s.chassis = s.chassisDeck.shift()!;
+    // 素体：8枚のデッキをシャッフルして、ボタンの左から1人1枚ずつ配る（公開）
+    const chDeck = shuffle([...CHASSIS_DECK], () => this.rand());
+    {
+      let i = s.button;
+      for (let c = 0; c < aliveSeats.length; c++) {
+        i = this.next(i, this.alive);
+        s.seats[i].chassis = chDeck[c % chDeck.length];
+      }
+    }
     // パーツプールは毎ハンドリセット
     const deck = shuffle([...POOL], () => this.rand());
     for (const p of s.seats) {
@@ -191,7 +197,7 @@ export class Table {
       s.sbSeat = this.next(s.button, this.alive);
       s.bbSeat = this.next(s.sbSeat, this.alive);
     }
-    this.say(`ハンド${s.handNo}：素体 ${this.chassis.code} ${this.chassis.name} を公開`);
+    this.say(`ハンド${s.handNo}：素体を配布（${aliveSeats.map((i) => `${s.seats[i].name} ${s.seats[i].chassis}`).join('・')}）`);
     this.pay(s.sbSeat, s.tuning.sb);
     this.pay(s.bbSeat, s.tuning.bb);
     s.seats[s.sbSeat].lastAction = `SB ${s.seats[s.sbSeat].bet}`;
@@ -318,7 +324,7 @@ export class Table {
     const amount = this.pot();
     s.seats[winner].chips += amount;
     s.result = { kind: 'fold', awards: [{ seat: winner, amount, pot: 0 }], participants: [winner] };
-    s.history.push({ hand: s.handNo, chassis: s.chassis, winners: [winner], kind: 'fold', pot: amount });
+    s.history.push({ hand: s.handNo, chassis: s.seats.map((p) => p.chassis), winners: [winner], kind: 'fold', pot: amount });
     this.say(`${s.seats[winner].name} がポット ${amount} を獲得（戦闘なし）`);
     this.endHand();
   }
@@ -327,7 +333,7 @@ export class Table {
     const s = this.s;
     const parts = s.seats.map((_, i) => i).filter(this.inHand);
     const builds: Record<number, Build> = {};
-    for (const i of parts) builds[i] = autoBuild([...s.seats[i].hole, ...s.board], this.chassis, s.tuning);
+    for (const i of parts) builds[i] = autoBuild([...s.seats[i].hole, ...s.board], this.chassisOf(i), s.tuning);
     const battle = runBattle(
       parts.map((i) => ({ id: i, stats: builds[i].stats })),
       s.tuning,
@@ -336,7 +342,7 @@ export class Table {
     const awards = this.distribute(battle.ranking);
     for (const a of awards) s.seats[a.seat].chips += a.amount;
     s.result = { kind: 'battle', awards, builds, battle, participants: parts };
-    s.history.push({ hand: s.handNo, chassis: s.chassis, winners: [...new Set(awards.map((a) => a.seat))], kind: 'battle', pot: this.pot() });
+    s.history.push({ hand: s.handNo, chassis: s.seats.map((p) => p.chassis), winners: [...new Set(awards.map((a) => a.seat))], kind: 'battle', pot: this.pot() });
     this.say(`戦闘：${s.seats[battle.winner].name} の機体が最後まで残った`);
     this.endHand();
   }

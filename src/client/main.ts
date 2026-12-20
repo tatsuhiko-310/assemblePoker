@@ -1,6 +1,6 @@
 // ロボット組み立てポーカー：画面（タイトル・テーブル・戦闘・結果・ラボ）
 import './style.css';
-import { CHASSIS, type Card, PARTS, affinityOdds, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
+import { CHASSIS, CHASSIS_DECK, chassisByCode, type Card, PARTS, affinityOdds, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
 import { type Build, affinityBonus, autoBuild, compBonus, hasAllParts, remainingByPart } from '../rules/build';
 import { runBattle } from '../rules/battle';
 import { type AffinityTier, DEFAULT_TUNING, SLIDERS, type Stats, type Tuning, rating } from '../rules/params';
@@ -9,7 +9,7 @@ import { Table, type TableState } from '../game/table';
 import { decide, visibleBoard } from '../game/bot';
 import { robotSvg } from './robot';
 import { Replay, type ReplayFighter, fighterCard, floatText, pulse } from './replay';
-import { HELP_HTML, backHtml, partLayoutHtml, bonusBadges, breakdownHtml, cardHtml, chassisHtml, esc, fmt, num, statsLine } from './ui';
+import { HELP_HTML, backHtml, partLayoutHtml, bonusBadges, breakdownHtml, cardHtml, chassisHtml, chassisTag, esc, fmt, num, statsLine } from './ui';
 
 type Screen = 'title' | 'table' | 'battle' | 'lab' | 'end';
 
@@ -146,7 +146,7 @@ function badges(t: Table, i: number): string {
 function myBuild(t: Table): { build: Build; seen: Card[] } {
   const me = t.s.seats[0];
   const seen = [...me.hole, ...visibleBoard(t)];
-  return { build: autoBuild(seen, t.chassis, t.s.tuning), seen };
+  return { build: autoBuild(seen, t.chassisOf(0), t.s.tuning), seen };
 }
 
 function seatHtml(t: Table, i: number, pos: string): string {
@@ -165,6 +165,7 @@ function seatHtml(t: Table, i: number, pos: string): string {
   return `<div class="${cls}">
     <div class="ava"><span>${esc(p.name.slice(0, 1))}</span></div>
     <div class="plate"><div class="nm">${esc(p.name)}${badges(t, i)}</div><div class="stack">${p.out ? '脱落' : fmt(p.chips)}</div></div>
+    ${p.out ? '' : `<div class="seatch">${chassisTag(t.chassisOf(i))}</div>`}
     <div class="hole">${cards}</div>
     ${p.lastAction && !p.out ? `<div class="lastact">${esc(p.lastAction)}</div>` : ''}
     ${p.bet ? `<div class="betchip"><span>${fmt(p.bet)}</span></div>` : ''}
@@ -179,7 +180,7 @@ function tableScreen(t: Table): string {
   const me = s.seats[0];
   const { build, seen } = myBuild(t);
   const used = new Set(build.cards.map((c) => c.id));
-  const ch = t.chassis;
+  const ch = t.chassisOf(0);
   const boardHtml = partLayoutHtml(board, (c) => ({ cls: used.has(c.id) && !me.folded ? 'used' : '', aff: matchesAffinity(ch, c) }), 5 - board.length);
   const street = ['プリフロップ', 'フロップ', 'ターン', 'リバー'][s.street];
   const rem = remainingByPart(seen, ch);
@@ -321,7 +322,7 @@ function humanAct(type: 'fold' | 'check' | 'call' | 'allin' | 'raise') {
 function myBuildModal() {
   if (!table) return;
   const { build, seen } = myBuild(table);
-  const ch = table.chassis;
+  const ch = table.chassisOf(0);
   const rem = remainingByPart(seen, ch);
   setModal(`<h2>現在の機体</h2>${chassisHtml(ch)}
     <div class="mb-robot">${robotSvg(ch.tendency, build.cards)}</div>
@@ -336,17 +337,16 @@ function myBuildModal() {
 
 function fightersOf(t: Table): ReplayFighter[] {
   const r = t.s.result!;
-  return r.participants.map((i) => ({ id: i, name: t.s.seats[i].name, build: r.builds![i], me: i === 0 }));
+  return r.participants.map((i) => ({ id: i, name: t.s.seats[i].name, build: r.builds![i], me: i === 0, ch: t.chassisOf(i) }));
 }
 
 function battleScreen(t: Table): string {
   const s = t.s;
   const fs = fightersOf(t);
-  const ch = t.chassis;
   return `<div class="arena-wrap">
     ${header(`<span class="hand">ハンド ${s.handNo}/${s.tuning.handCount}</span>`)}
-    <div class="arena-top">${chassisHtml(ch)}<div class="pot">ポット <b>${fmt(t.pot() || s.result!.awards.reduce((a, b) => a + b.amount, 0))}</b></div></div>
-    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, ch, fs.length === 2 ? k === 1 : false)).join('')}</div>
+    <div class="arena-top"><div class="pot">ポット <b>${fmt(t.pot() || s.result!.awards.reduce((a, b) => a + b.amount, 0))}</b></div></div>
+    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, fs.length === 2 ? k === 1 : false)).join('')}</div>
     <div class="ctl"><div class="seg">${[1, 2, 4].map((v) => `<button data-act="speed" data-v="${v}" class="${v === 1 ? 'on' : ''}">×${v}</button>`).join('')}</div><button class="btn" data-act="skip">スキップ</button></div>
     <ol class="blog" id="blog"></ol>
     <div id="awards"></div>
@@ -413,10 +413,10 @@ function endScreen(t: Table): string {
     <p class="lead">${s.handNo}ハンドで終了</p>
     <ol class="stand">${order.map((i, k) => `<li class="${i === 0 ? 'me' : ''}"><span class="rk">${k + 1}</span>${esc(s.seats[i].name)}<b>${fmt(s.seats[i].chips)}</b></li>`).join('')}</ol>
     <h3>ハンドの記録</h3>
-    <div class="scroll"><table><thead><tr><th>#</th><th>素体</th><th>決着</th><th>獲得</th><th>ポット</th></tr></thead><tbody>${s.history
+    <div class="scroll"><table><thead><tr><th>#</th><th>あなたの素体</th><th>決着</th><th>獲得</th><th>ポット</th></tr></thead><tbody>${s.history
       .map(
         (h) =>
-          `<tr><td>${h.hand}</td><td>${esc(h.chassis)}</td><td>${h.kind === 'fold' ? '降り' : '戦闘'}</td><td>${h.winners.map((w) => esc(s.seats[w].name)).join('・')}</td><td>${fmt(h.pot)}</td></tr>`,
+          `<tr><td>${h.hand}</td><td>${esc(h.chassis[0] ?? '')}</td><td>${h.kind === 'fold' ? '降り' : '戦闘'}</td><td>${h.winners.map((w) => esc(s.seats[w].name)).join('・')}</td><td>${fmt(h.pot)}</td></tr>`,
       )
       .join('')}</tbody></table></div>
     <div class="brow"><button class="btn" data-act="home">タイトルへ</button><button class="btn primary" data-act="again">もう一度</button></div>
@@ -558,26 +558,27 @@ function runFx(kind: string) {
 function dealLab(seed: number, n: number) {
   const r = createRng(seed);
   const t = { ...tuning };
-  const ch = CHASSIS[Math.floor(r.next() * CHASSIS.length)];
+  const chDeck = shuffle([...CHASSIS_DECK], r.next);
+  const chs = Array.from({ length: n }, (_, i) => chassisByCode(chDeck[i % chDeck.length]));
   const deck = shuffle([...POOL], r.next);
   const board = deck.slice(n * 2, n * 2 + 5);
-  const builds = Array.from({ length: n }, (_, i) => autoBuild([deck[i * 2], deck[i * 2 + 1], ...board], ch, t));
+  const builds = Array.from({ length: n }, (_, i) => autoBuild([deck[i * 2], deck[i * 2 + 1], ...board], chs[i], t));
   const battle = runBattle(
     builds.map((b, i) => ({ id: i, stats: b.stats })),
     t,
     r.next,
   );
-  return { ch, builds, battle, board };
+  return { chs, builds, battle, board };
 }
 
 function runLabBattle() {
   const host = app.querySelector<HTMLElement>('#labbattle');
   if (!host) return;
   labReplay?.stop();
-  const { ch, builds, battle, board } = dealLab(labSeed, labCount);
-  const fs: ReplayFighter[] = builds.map((b, i) => ({ id: i, name: `機体${i + 1}`, build: b, me: i === 0 }));
-  host.innerHTML = `<div class="lab-top">${chassisHtml(ch)}<div class="cards-row">${board.map((c) => cardHtml(c, { cls: 'sm', aff: matchesAffinity(ch, c) })).join('')}</div></div>
-    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, ch, fs.length === 2 && k === 1)).join('')}</div>
+  const { chs, builds, battle, board } = dealLab(labSeed, labCount);
+  const fs: ReplayFighter[] = builds.map((b, i) => ({ id: i, name: `機体${i + 1}`, build: b, me: i === 0, ch: chs[i] }));
+  host.innerHTML = `<div class="lab-top"><div class="sm">場のカード</div><div class="cards-row">${board.map((c) => cardHtml(c, { cls: 'sm' })).join('')}</div></div>
+    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, fs.length === 2 && k === 1)).join('')}</div>
     <div class="ctl"><span class="sm">シード ${labSeed}</span><button class="btn sm" data-act="lab-skip">スキップ</button></div>
     <ol class="blog" id="labblog"></ol>`;
   const blog = host.querySelector<HTMLElement>('#labblog')!;
@@ -636,10 +637,15 @@ function checkOrder() {
   let suit = 0;
   let coreIn = 0;
   const byRole: Record<string, { n: number; win: number }> = {};
+  const diff = { mob: 0, fire: 0, hp: 0, red: 0 };
   let timeouts = 0;
   for (let k = 0; k < N; k++) {
     const { builds, battle } = dealLab(100000 + k, 2);
     const [a, b] = builds;
+    diff.mob += Math.abs(a.stats.mob - b.stats.mob);
+    diff.fire += Math.abs(a.stats.fire - b.stats.fire);
+    diff.hp += Math.abs(a.stats.hp - b.stats.hp);
+    diff.red += Math.abs(a.stats.red - b.stats.red);
     if (Math.abs(a.rating - b.rating) < 1e-9) equal++;
     else if ((a.rating > b.rating ? 0 : 1) === battle.winner) higher++;
     totalT += battle.log[battle.log.length - 1].t;
@@ -673,6 +679,7 @@ function checkOrder() {
   labOut = `<div class="scroll"><table>
     <tr><td>評価値が高い方が戦闘でも勝つ割合</td><td><b>${pct(higher, N - equal)}</b></td></tr>
     <tr><td>評価値が完全に同じだった割合</td><td>${pct(equal, N)}</td></tr>
+    <tr><td>2機の性能差（平均）</td><td>機動 ${num(Math.round((diff.mob / N) * 10) / 10)}・火力 ${num(Math.round((diff.fire / N) * 10) / 10)}・体力 ${num(Math.round(diff.hp / N))}・軽減 ${num(Math.round((diff.red / N) * 10) / 10)}</td></tr>
     <tr><td>戦闘の平均時間</td><td>${num(Math.round((totalT / N) * 10) / 10)} 秒</td></tr>
     <tr><td>1戦あたりの平均行動回数</td><td>${num(Math.round((acts / N) * 10) / 10)}</td></tr>
     <tr><td>時間切れ</td><td>${pct(timeouts, N)}</td></tr>
@@ -846,7 +853,8 @@ type Hot = { ready?: (f: (d: unknown) => void) => void; data?: unknown; snapshot
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
 function boot(d: Partial<Saved> | undefined) {
-  if (d && d.table) {
+  // 以前の形式（素体が全員共通）の保存データは読み込まない
+  if (d && d.table && d.table.seats?.every((p) => typeof p.chassis === 'string')) {
     table = new Table(d.table);
     screen = d.screen && d.screen !== 'lab' ? d.screen : 'table';
     viewedHand = d.viewedHand ?? 0;

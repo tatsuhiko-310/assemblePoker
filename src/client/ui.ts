@@ -15,7 +15,7 @@ function addsText(c: Card): string {
   const v = partValue(c);
   return (Object.keys(STAT_LABEL) as (keyof Stats)[])
     .filter((k) => v[k])
-    .map((k) => `${STAT_LABEL[k].slice(0, 1)}+${v[k]}`)
+    .map((k) => `${STAT_LABEL[k].slice(0, 1)}${v[k] > 0 ? '+' : '−'}${num(Math.abs(v[k]))}`)
     .join(' ');
 }
 
@@ -39,6 +39,11 @@ export function chassisHtml(ch: Chassis, cls = ''): string {
     <div class="cn">${esc(ch.name)}</div>
     <div class="ca">${esc(affinityText(ch))}<b class="bz big">適正ボーナス</b></div>
     <div class="ct">ベース傾向：${TENDENCY_LABEL[ch.tendency]}</div></div>`;
+}
+
+/** 素体の小さな札（席や戦闘で使う） */
+export function chassisTag(ch: Chassis): string {
+  return `<span class="chtag ${ch.tendency}" style="--sc:${SUIT_COLOR[ch.suit]}" title="${esc(ch.name)}"><b>${SUIT_MARK[ch.suit]}</b>${esc(ch.code)} ${TENDENCY_LABEL[ch.tendency]}</span>`;
 }
 
 export function statsLine(s: Stats): string {
@@ -73,7 +78,8 @@ export const HELP_HTML = `
 <h2>遊び方</h2>
 <p>手札2枚と場の共有カード5枚、計7枚から最大5枚を自動で選んでロボットを組み上げ、ショーダウンに残った全員の機体が<b>ATB戦闘</b>で戦います。最後まで残った機体の持ち主がポットを獲得します。</p>
 <ul>
-<li>進行はテキサスホールデムと同じ：プリフロップ → フロップ3枚 → ターン1枚 → リバー1枚。素体はハンド開始時に公開されます。</li>
+<li>進行はテキサスホールデムと同じ：プリフロップ → フロップ3枚 → ターン1枚 → リバー1枚。</li>
+<li>素体はハンドごとに<b>1人1枚ずつ</b>配られ、全員に公開されます（席の横の札）。同じ場のカードでも、素体のスートと重さが違うので組み上がる機体が変わります。</li>
 <li>全員が降りて1人だけ残ったら、戦闘なしでポット獲得。</li>
 <li>10ハンドでチップ最多の人が勝ち。チップが0になると脱落。</li>
 </ul>
@@ -83,6 +89,7 @@ export const HELP_HTML = `
 <p>右武装・左武装・エンジン・装甲はプール全体で<b>8枚</b>ずつ、コアは4枚（使えるのは素体と同じスートの1枚だけ）。見えていない残り枚数から「あと1枚が来るか」を読めます。</p>
 <h3>枠のルール</h3>
 <ul><li>5枠（右腕・左腕・エンジン・装甲・コア）。同じ部位は1つまで。</li>
+<li>A型（高機動）と B型（高火力・装甲は高体力高軽減）は性格がはっきり分かれます。B型の武装と装甲は機動が下がります。</li>
 <li>装備が足りない部位は素体の素の性能のまま。装備ゼロでも普通に戦う。</li></ul>
 <h3>性能はすべて足し算</h3>
 <p>ステータス ＝ 素体ベース ＋ 装備 ＋ B_c（部位コンプリート：右腕・左腕・エンジン・装甲の4部位が揃う。コアは不要）＋ B_s（スート統一：適正スート以外で、装備が全部同じスート。3枚／4枚）＋ B_f（適正：素体と同じスートの装備枚数で段階的に上がる）</p>

@@ -68,7 +68,7 @@ describe('組み立て', () => {
     expect(b.suit).toBe(false);
     expect(b.affinityCount).toBe(5);
     expect(b.affinityTier).toBe('full');
-    const expectMob = BASE.standard.mob + 3 + 1 + 5 + 0 + 2 + BONUS_VALUES.complete.mob + BONUS_VALUES.affinity.full.mob;
+    const expectMob = BASE.standard.mob + PART_VALUES.rarm.A.mob + PART_VALUES.larm.B.mob + PART_VALUES.engine.A.mob + PART_VALUES.armor.B.mob + PART_VALUES.core.mob + BONUS_VALUES.complete.mob + BONUS_VALUES.affinity.full.mob;
     expect(b.stats.mob).toBe(expectMob);
     const expectRed = BASE.standard.red + PART_VALUES.armor.B.red + PART_VALUES.core.red + BONUS_VALUES.complete.red + BONUS_VALUES.affinity.full.red;
     expect(b.stats.red).toBe(expectRed);

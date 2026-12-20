@@ -3,13 +3,14 @@ import type { BattleResult, LogEntry } from '../rules/battle';
 import type { Build } from '../rules/build';
 import type { Chassis } from '../rules/cards';
 import { robotSvg } from './robot';
-import { bonusBadges, esc, num, statsLine } from './ui';
+import { bonusBadges, chassisTag, esc, num, statsLine } from './ui';
 
 export interface ReplayFighter {
   id: number;
   name: string;
   build: Build;
   me: boolean;
+  ch: Chassis;
 }
 
 /** 浮かぶ数字などの小さな演出 */
@@ -30,10 +31,11 @@ export function pulse(el: Element | null, cls: string, ms = 600) {
   setTimeout(() => el.classList.remove(cls), ms);
 }
 
-export function fighterCard(f: ReplayFighter, ch: Chassis, flip: boolean): string {
+export function fighterCard(f: ReplayFighter, flip: boolean): string {
   return `<div class="ftr ${f.me ? 'me' : ''}" data-id="${f.id}">
     <div class="fname">${esc(f.name)}</div>
-    <div class="fbody">${robotSvg(ch.tendency, f.build.cards, { flip, accent: f.me ? '#ffd400' : '#ff6b5a' })}</div>
+    <div class="fch">${chassisTag(f.ch)}</div>
+    <div class="fbody">${robotSvg(f.ch.tendency, f.build.cards, { flip, accent: f.me ? '#ffd400' : '#ff6b5a' })}</div>
     <div class="bar hp"><i style="width:100%"></i><span class="hpv">${num(f.build.stats.hp)}</span></div>
     <div class="bar atb"><i style="width:0%"></i></div>
     <div class="fstats">${statsLine(f.build.stats)}</div>

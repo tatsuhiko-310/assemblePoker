@@ -1,5 +1,5 @@
 // CPU：自分の手札2枚と公開情報だけを見て判断する
-import { type Card, CHASSIS, POOL } from '../rules/cards';
+import { type Card, POOL } from '../rules/cards';
 import { bestRating } from '../rules/build';
 import type { RandomFn } from '../rules/random';
 import type { Action, Table } from './table';
@@ -13,12 +13,13 @@ export function visibleBoard(t: Table): Card[] {
 /** 見えていないカードを配り直して、自分の機体の評価値が最上位になる割合を見積もる */
 export function estimateEquity(t: Table, seat: number, rand: RandomFn, samples = 120): number {
   const s = t.s;
-  const ch = CHASSIS.find((c) => c.code === s.chassis)!;
+  const ch = t.chassisOf(seat);
   const me = s.seats[seat].hole;
   const board = visibleBoard(t);
   const known = new Set([...me, ...board].map((c) => c.id));
   const rest = POOL.filter((c) => !known.has(c.id));
-  const opps = s.seats.map((_, i) => i).filter((i) => i !== seat && t.inHand(i)).length;
+  const oppSeats = s.seats.map((_, i) => i).filter((i) => i !== seat && t.inHand(i));
+  const opps = oppSeats.length;
   const need = 5 - board.length;
   let score = 0;
   for (let k = 0; k < samples; k++) {
@@ -33,7 +34,7 @@ export function estimateEquity(t: Table, seat: number, rand: RandomFn, samples =
     let best = 0;
     let ties = 0;
     for (let o = 0; o < opps; o++) {
-      const r = bestRating([deck[need + o * 2], deck[need + o * 2 + 1], ...full], ch, s.tuning);
+      const r = bestRating([deck[need + o * 2], deck[need + o * 2 + 1], ...full], t.chassisOf(oppSeats[o]), s.tuning);
       if (r > best) best = r;
       if (Math.abs(r - mine) < 1e-9) ties++;
     }

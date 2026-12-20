@@ -1,6 +1,6 @@
 // ロボットの組み立てと性能計算。すべて加算：S = S_base + ΣP_i + B_c + B_s + B_f
 import { type Card, type Chassis, PARTS, PART_COUNT, matchesAffinity } from './cards';
-import { type AffinityTier, BASE, BONUS_VALUES, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
+import { type AffinityTier, BASE, BONUS_VALUES, DEFAULT_TUNING, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
 
 export interface Build {
   /** 装備したカード（最大5枠。コアのみ2枚まで＝2枠） */
@@ -34,9 +34,14 @@ export function baseStats(ch: Chassis, t: Tuning): Stats {
   );
 }
 
-export function partValue(c: Card): Stats {
+/** 装備1枚の加算値。kindSpread で A型／B型の差を広げたり縮めたりする */
+export function partValue(c: Card, t: Tuning = DEFAULT_TUNING): Stats {
   if (c.part === 'core') return PART_VALUES.core;
-  return PART_VALUES[c.part][c.kind as 'A' | 'B'];
+  const { A, B } = PART_VALUES[c.part];
+  const v = PART_VALUES[c.part][c.kind as 'A' | 'B'];
+  const k = t.kindSpread ?? 1;
+  const mid = (a: number, b: number, x: number) => (a + b) / 2 + (x - (a + b) / 2) * k;
+  return { mob: mid(A.mob, B.mob, v.mob), fire: mid(A.fire, B.fire, v.fire), hp: mid(A.hp, B.hp, v.hp), red: mid(A.red, B.red, v.red) };
 }
 
 /** コアは素体と同じスートのものしか組み込めない（他の部位はどのスートでも可） */
@@ -78,7 +83,7 @@ export function suitBonus(n: number, t: Tuning): Stats {
 export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
   const base = baseStats(ch, t);
   let parts = ZERO;
-  for (const c of cards) parts = addStats(parts, partValue(c));
+  for (const c of cards) parts = addStats(parts, partValue(c, t));
   parts = scaleRed(parts, t);
   // B_c：コア以外の4部位が揃っている
   const complete = COMPLETE_PARTS.every((p) => cards.some((c) => c.part === p));
@@ -111,7 +116,7 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
   const compR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t));
   const suitR = [0, 0, 0, 3, 4, 5].map((n) => rating(suitBonus(n, t)));
   const isAff = available.map((c) => matchesAffinity(ch, c));
-  const cardR = available.map((c) => rating(scaleRed(partValue(c), t)));
+  const cardR = available.map((c) => rating(scaleRed(partValue(c, t), t)));
   let best = -1;
   let bestR = -Infinity;
   let bestKey = '';
