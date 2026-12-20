@@ -89,3 +89,36 @@ export const HELP_HTML = `
 <li>ダメージ ＝ 火力 − 軽減。戦闘に命中率やクリティカルはなく、カードを開いた時点で勝敗は決まっています（3人以上のときの狙う相手だけはランダム）。</li></ul>
 <h3>スート＝規格メーカー</h3>
 <p>♠ 軍用規格 ／ ♥ 民生規格 ／ ♦ 競技規格 ／ ♣ 重工規格</p>`;
+
+const SLOT_ORDER: { key: string; part: Card['part']; label: string }[] = [
+  { key: 'armor', part: 'armor', label: '装甲' },
+  { key: 'rarm', part: 'rarm', label: '右腕' },
+  { key: 'larm', part: 'larm', label: '左腕' },
+  { key: 'engine', part: 'engine', label: 'エンジン' },
+  { key: 'core1', part: 'core', label: 'コア' },
+  { key: 'core2', part: 'core', label: 'コア' },
+];
+
+/**
+ * 部位ごとの定位置にカードを置く（機体の形）
+ *     ［装甲］
+ *  ［右腕］［左腕］
+ * ［エンジン］ ［コア］［コア］
+ * 同じ部位が複数あるときは同じ枠に重ねる（コアは2枠に振り分け）
+ */
+export function partLayoutHtml(cards: Card[], opt: (c: Card) => { cls?: string; aff?: boolean }, hidden = 0): string {
+  const slots: Record<string, Card[]> = {};
+  let coreN = 0;
+  for (const c of cards) {
+    const key = c.part === 'core' ? (coreN++ % 2 === 0 ? 'core1' : 'core2') : c.part;
+    (slots[key] ??= []).push(c);
+  }
+  const cell = (s: (typeof SLOT_ORDER)[number]) => {
+    const list = slots[s.key] ?? [];
+    const inner = list.length
+      ? list.map((c, k) => cardHtml(c, { ...opt(c), cls: `${opt(c).cls ?? ''} st${Math.min(k, 2)}` })).join('')
+      : `<div class="pc slot"><span>${s.label}</span></div>`;
+    return `<div class="pslot s-${s.key} ${list.length > 1 ? 'multi' : ''}"><div class="pstack">${inner}${list.length > 1 ? `<i class="pcount">×${list.length}</i>` : ''}</div></div>`;
+  };
+  return `<div class="playout">${SLOT_ORDER.map(cell).join('')}${hidden ? `<div class="phid">未公開 ${hidden}枚</div>` : ''}</div>`;
+}

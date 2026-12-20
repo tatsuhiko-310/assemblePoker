@@ -83,7 +83,7 @@ main { padding: 0 16px 40px; }
 .chs.light { border-top-color: #16a2c4; }
 .chs.heavy { border-top-color: #9a5a22; }
 .chs .code { font: 700 12px var(--d); color: #666; }
-.chs .cn { font-weight: 800; font-size: 17px; line-height: 1.2; }
+.chs .cn { font-weight: 800; font-size: 16px; line-height: 1.2; }
 .chs .ca { font-size: 12px; display: flex; gap: 6px; justify-content: center; align-items: center; flex-wrap: wrap; }
 .chs .ct { font-size: 12px; color: #555; }
 .bz { font: 800 11px var(--f); padding: 0 6px; border-radius: 9px; background: #e6e6e6; }
@@ -139,12 +139,29 @@ main { padding: 0 16px 40px; }
 .betchip span { display: inline-block; background: #fff; color: #141618; font: 700 13px var(--d); padding: 0 9px; border-radius: 10px; border: 2px dashed var(--red); }
 .seat .betchip { position: absolute; top: 100%; margin-top: 4px; }
 .betchip.mine { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); }
-.tcenter { position: absolute; inset: 22% 8% 10%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.tcenter { position: absolute; inset: 17% 6% 7%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
 .pot { font-size: 14px; background: rgba(0,0,0,.3); padding: 2px 14px; border-radius: 14px; display: flex; gap: 8px; align-items: baseline; }
 .pot b { font-size: 18px; color: var(--hz); }
 .pot small { font-size: 11px; opacity: .8; }
-.board { display: flex; gap: 4px; }
-.board .pc { width: 48px; }
+/* 場のカード：部位ごとの定位置（機体の形） */
+.playout { display: grid; grid-template-columns: repeat(4, 46px); grid-template-areas: ". ar ar ." "ra ra la la" "en en c1 c2"; gap: 5px 6px; position: relative; }
+.pslot { display: flex; justify-content: center; }
+.pstack { display: flex; position: relative; }
+.pslot .pc { width: 44px; }
+.s-armor { grid-area: ar; }
+.s-rarm { grid-area: ra; justify-content: flex-end; }
+.s-larm { grid-area: la; justify-content: flex-start; }
+.s-engine { grid-area: en; justify-content: flex-start; }
+.s-core1 { grid-area: c1; }
+.s-core2 { grid-area: c2; }
+.pslot.multi .pc + .pc { margin-left: -22px; }
+.pcount { position: absolute; top: -8px; right: -6px; z-index: 2; font: 800 11px var(--d); font-style: normal; background: var(--red); color: #fff; border-radius: 9px; padding: 0 5px; }
+.pslot .pc .pk { white-space: nowrap; overflow: hidden; max-width: 100%; }
+.pslot .pc.st1 { transform: translateY(4px); }
+.pslot .pc.st2 { transform: translateY(8px); }
+.pc.slot { align-items: center; justify-content: center; }
+.pc.slot span { font-size: 10px; font-weight: 800; color: rgba(255,255,255,.55); writing-mode: horizontal-tb; }
+.phid { position: absolute; right: -4px; bottom: -18px; font-size: 11px; opacity: .8; white-space: nowrap; }
 .respanel { background: rgba(255,255,255,.95); color: #141618; border-radius: 12px; padding: 10px 14px; text-align: center; display: grid; gap: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .respanel small { color: #555; }
 

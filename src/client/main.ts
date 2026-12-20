@@ -9,7 +9,7 @@ import { Table, type TableState } from '../game/table';
 import { decide, visibleBoard } from '../game/bot';
 import { robotSvg } from './robot';
 import { Replay, type ReplayFighter, fighterCard, floatText, pulse } from './replay';
-import { HELP_HTML, backHtml, bonusBadges, breakdownHtml, cardHtml, chassisHtml, esc, fmt, num, statsLine } from './ui';
+import { HELP_HTML, backHtml, partLayoutHtml, bonusBadges, breakdownHtml, cardHtml, chassisHtml, esc, fmt, num, statsLine } from './ui';
 
 type Screen = 'title' | 'table' | 'battle' | 'lab' | 'end';
 
@@ -180,9 +180,7 @@ function tableScreen(t: Table): string {
   const { build, seen } = myBuild(t);
   const used = new Set(build.cards.map((c) => c.id));
   const ch = t.chassis;
-  const boardHtml = [0, 1, 2, 3, 4]
-    .map((k) => (board[k] ? cardHtml(board[k], { cls: `${used.has(board[k].id) && !me.folded ? 'used' : ''}`, aff: matchesAffinity(ch, board[k]) }) : '<div class="pc slot"></div>'))
-    .join('');
+  const boardHtml = partLayoutHtml(board, (c) => ({ cls: used.has(c.id) && !me.folded ? 'used' : '', aff: matchesAffinity(ch, c) }), 5 - board.length);
   const street = ['プリフロップ', 'フロップ', 'ターン', 'リバー'][s.street];
   const rem = remainingByPart(seen);
   const have = new Set(build.cards.map((c) => c.part));
