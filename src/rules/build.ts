@@ -37,9 +37,15 @@ export function partValue(c: Card): Stats {
   return PART_VALUES[c.part][c.kind as 'A' | 'B'];
 }
 
-/** 装備の組が枠のルールを満たすか（同じ部位は1つまで、コアのみ2枚まで、合計5枠） */
-export function isValidLoadout(cards: Card[]): boolean {
+/** コアは素体と同じスートのものしか組み込めない（他の部位はどのスートでも可） */
+export function canEquip(c: Card, ch: Chassis): boolean {
+  return c.part !== 'core' || c.suit === ch.suit;
+}
+
+/** 装備の組が枠のルールを満たすか（同じ部位は1つまで、コアのみ2枚まで、合計5枠。素体を渡すとコアのスートも見る） */
+export function isValidLoadout(cards: Card[], ch?: Chassis): boolean {
   if (cards.length > 5) return false;
+  if (ch && !cards.every((c) => canEquip(c, ch))) return false;
   const n: Record<string, number> = {};
   for (const c of cards) n[c.part] = (n[c.part] ?? 0) + 1;
   for (const p of PARTS) if ((n[p] ?? 0) > (p === 'core' ? 2 : 1)) return false;
@@ -126,9 +132,10 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
 
 /** 7枚（以下）から評価値が最大になる装備を自動で選ぶ。同値ならカード id の辞書順で一意に決める */
 export function autoBuild(available: Card[], ch: Chassis, t: Tuning): Build {
-  const mask = bestMask(available, ch, t);
+  const usable = available.filter((c) => canEquip(c, ch));
+  const mask = bestMask(usable, ch, t);
   return computeBuild(
-    available.filter((_, i) => mask & (1 << i)),
+    usable.filter((_, i) => mask & (1 << i)),
     ch,
     t,
   );
@@ -144,9 +151,9 @@ export function hasAllParts(cards: Card[]): boolean {
   return new Set(cards.map((c) => c.part)).size === 5;
 }
 
-/** プール40枚のうち、見えていないカードの部位ごとの残り枚数 */
-export function remainingByPart(seen: Card[]): Record<string, number> {
-  const out: Record<string, number> = { rarm: 8, larm: 8, engine: 8, armor: 8, core: 8 };
-  for (const c of seen) out[c.part]--;
+/** プール40枚のうち、見えていないカードの部位ごとの残り枚数。素体を渡すとコアは組み込める（同じスートの）2枚だけ数える */
+export function remainingByPart(seen: Card[], ch?: Chassis): Record<string, number> {
+  const out: Record<string, number> = { rarm: 8, larm: 8, engine: 8, armor: 8, core: ch ? 2 : 8 };
+  for (const c of seen) if (!ch || canEquip(c, ch)) out[c.part]--;
   return out;
 }

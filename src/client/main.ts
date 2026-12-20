@@ -182,7 +182,7 @@ function tableScreen(t: Table): string {
   const ch = t.chassis;
   const boardHtml = partLayoutHtml(board, (c) => ({ cls: used.has(c.id) && !me.folded ? 'used' : '', aff: matchesAffinity(ch, c) }), 5 - board.length);
   const street = ['プリフロップ', 'フロップ', 'ターン', 'リバー'][s.street];
-  const rem = remainingByPart(seen);
+  const rem = remainingByPart(seen, ch);
   const have = new Set(build.cards.map((c) => c.part));
   const missing = PARTS.filter((p) => !have.has(p));
 
@@ -322,13 +322,13 @@ function myBuildModal() {
   if (!table) return;
   const { build, seen } = myBuild(table);
   const ch = table.chassis;
-  const rem = remainingByPart(seen);
+  const rem = remainingByPart(seen, ch);
   setModal(`<h2>現在の機体</h2>${chassisHtml(ch)}
     <div class="mb-robot">${robotSvg(ch.tendency, build.cards)}</div>
     <div class="cards-row">${build.cards.map((c) => cardHtml(c, { big: true, aff: matchesAffinity(ch, c) })).join('') || '<p class="sm">装備なし（素体のまま戦う）</p>'}</div>
     <div class="nb">${bonusBadges(build)}</div>
     ${breakdownHtml(build)}
-    <h3>見えていないパーツの残り枚数 <small>各部位プール全体で8枚</small></h3>
+    <h3>見えていないパーツの残り枚数 <small>各部位8枚。コアは素体と同じスートの2枚だけ</small></h3>
     <div class="remain">${PARTS.map((p) => `<span>${PART_LABEL[p]} <b>${rem[p]}</b></span>`).join('')}</div>`);
 }
 

@@ -159,7 +159,7 @@ main { padding: 0 16px 40px; }
 .betchip span { display: inline-block; background: #fff; color: #141618; font: 700 13px var(--d); padding: 0 9px; border-radius: 10px; border: 2px dashed var(--red); }
 .seat .betchip { position: absolute; top: 100%; margin-top: 4px; }
 .betchip.mine { position: absolute; bottom: 98px; left: 50%; transform: translateX(-50%); }
-.tcenter { position: absolute; inset: 15% 6% 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.tcenter { position: absolute; inset: 21% 6% 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
 .pot { font-size: 14px; background: rgba(13,44,82,.7); border: 1px solid rgba(255,255,255,.6); padding: 2px 14px; border-radius: 4px; display: flex; gap: 8px; align-items: baseline; }
 .pot b { font-size: 18px; color: var(--hz); }
 .pot small { font-size: 11px; opacity: .8; }
@@ -318,3 +318,9 @@ svg.equip { animation: pop .4s ease-out; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 .pc.big .pa { font-size: 9px; }
+
+/* 素体とスートが合わないコア：組み込めない */
+.pc.ng { opacity: .55; }
+.pc.ng .ngm { position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%) rotate(-14deg); border: 2px solid var(--red); color: var(--red); background: rgba(255,255,255,.9);
+  font: 800 9px var(--f); padding: 0 3px; border-radius: 3px; white-space: nowrap; }
+.pc.big.ng .ngm { font-size: 12px; }

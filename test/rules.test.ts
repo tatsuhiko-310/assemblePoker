@@ -55,14 +55,24 @@ describe('組み立て', () => {
     expect(b.stats.fire).toBeGreaterThan(0);
     expect(b.stats.mob).toBeGreaterThan(0);
   });
+  it('コアは素体と同じスートのものしか組み込めない', () => {
+    const seven = [find('S', 'core', 'core', 0), find('C', 'core', 'core', 0), find('H', 'rarm', 'A'), find('H', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('S', 'rarm', 'B')];
+    const b = autoBuild(seven, ch, T); // ♥専用
+    expect(b.cards.some((c) => c.part === 'core')).toBe(false);
+    expect(b.complete).toBe(false);
+    const withH = autoBuild([...seven.slice(1), find('H', 'core', 'core', 0)], ch, T);
+    expect(withH.cards.filter((c) => c.part === 'core').map((c) => c.suit)).toEqual(['H']);
+    expect(isValidLoadout([find('S', 'core', 'core', 0)], ch)).toBe(false);
+    expect(isValidLoadout([find('H', 'core', 'core', 0), find('H', 'core', 'core', 1)], ch)).toBe(true);
+  });
   it('自動選択：コア2枚とコンプリートの比較で評価値が大きい方', () => {
-    const seven = [find('S', 'core', 'core', 0), find('C', 'core', 'core', 0), find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('D', 'rarm', 'B')];
+    const seven = [find('H', 'core', 'core', 0), find('H', 'core', 'core', 1), find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('D', 'rarm', 'B')];
     const b = autoBuild(seven, ch, T);
-    expect(isValidLoadout(b.cards)).toBe(true);
+    expect(isValidLoadout(b.cards, ch)).toBe(true);
     // 全組み合わせで最大であること
     for (let mask = 0; mask < 128; mask++) {
       const cs = seven.filter((_, i) => mask & (1 << i));
-      if (isValidLoadout(cs)) expect(computeBuild(cs, ch, T).rating).toBeLessThanOrEqual(b.rating + 1e-9);
+      if (isValidLoadout(cs, ch)) expect(computeBuild(cs, ch, T).rating).toBeLessThanOrEqual(b.rating + 1e-9);
     }
   });
 });

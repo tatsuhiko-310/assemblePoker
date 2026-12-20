@@ -21,11 +21,12 @@ function addsText(c: Card): string {
 
 /** パーツカード。数字（ランク）は持たない：スート・部位・型だけ */
 export function cardHtml(c: Card, o: { cls?: string; big?: boolean; aff?: boolean } = {}): string {
-  return `<div class="pc ${o.big ? 'big' : ''} ${c.part} k${c.kind} ${o.cls ?? ''}" style="--sc:${SUIT_COLOR[c.suit]}" title="${esc(SUIT_MAKER[c.suit])} ${esc(PART_LABEL[c.part])}">
+  const ng = c.part === 'core' && o.aff === false;
+  return `<div class="pc ${o.big ? 'big' : ''} ${c.part} k${c.kind} ${ng ? 'ng' : ''} ${o.cls ?? ''}" style="--sc:${SUIT_COLOR[c.suit]}" title="${esc(SUIT_MAKER[c.suit])} ${esc(PART_LABEL[c.part])}">
     <div class="pt"><b>${SUIT_MARK[c.suit]}</b>${o.aff ? '<i class="aff">適</i>' : ''}</div>
     <div class="pp">${SHORT[c.part]}</div>
     <div class="pk">${esc(kindLabel(c))}</div>
-    ${o.big ? `<div class="pa">${addsText(c)}</div>` : ''}</div>`;
+    ${o.big ? `<div class="pa">${addsText(c)}</div>` : ''}${ng ? '<div class="ngm">組込不可</div>' : ''}</div>`;
 }
 
 export function backHtml(): string {
@@ -79,7 +80,8 @@ export const HELP_HTML = `
 </ul>
 <h3>パーツ（40枚）</h3>
 <p>4スート × 5部位 × 2枚。カードに数字はありません。右武装・左武装・エンジン・装甲は「高機動」と「低機動・高火力（装甲は高体力高軽減）」の2種、コアは同じカードが2枚。</p>
-<p>各部位はプール全体で<b>8枚</b>。見えていない残り枚数から「あと1枚が来るか」を読めます。</p>
+<p><b>コアは素体と同じスートのものしか組み込めません。</b>スートの違うコアは「組込不可」と表示され、組み立てに使われません。</p>
+<p>各部位はプール全体で<b>8枚</b>（使えるコアは素体と同じスートの2枚）。見えていない残り枚数から「あと1枚が来るか」を読めます。</p>
 <h3>枠のルール</h3>
 <ul><li>5枠。同じ部位は1つまで。<b>コアだけ2枚（2枠）積める</b>が、その場合は部位コンプリートができなくなる。</li>
 <li>装備が足りない部位は素体の素の性能のまま。装備ゼロでも普通に戦う。</li></ul>
