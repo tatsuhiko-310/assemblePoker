@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHASSIS, CHASSIS_DECK, POOL, PER_PART, type Card, chassisByCode } from '../src/rules/cards';
+import { CHASSIS, CHASSIS_DECK, POOL, PART_COUNT, probAllParts, PARTS, type Card, chassisByCode } from '../src/rules/cards';
 import { autoBuild, computeBuild, hasAllParts, isValidLoadout } from '../src/rules/build';
 import { runBattle } from '../src/rules/battle';
 import { DEFAULT_TUNING as T, PART_VALUES, BASE, BONUS_VALUES } from '../src/rules/params';
@@ -8,11 +8,12 @@ import { createRng, shuffle } from '../src/rules/random';
 const find = (suit: string, part: string, kind: string, nth = 0) => POOL.filter((c) => c.suit === suit && c.part === part && c.kind === kind)[nth];
 
 describe('パーツプールと素体', () => {
-  it('40枚・ユニーク36種・各部位8枚', () => {
-    expect(POOL).toHaveLength(40);
+  it('36枚・すべてユニーク・コア以外は各8枚、コアは各スート1枚', () => {
+    expect(POOL).toHaveLength(36);
     const uniq = new Set(POOL.map((c) => `${c.suit}${c.part}${c.kind}`));
     expect(uniq.size).toBe(36);
-    for (const part of ['rarm', 'larm', 'engine', 'armor', 'core']) expect(POOL.filter((c) => c.part === part)).toHaveLength(PER_PART);
+    for (const part of ['rarm', 'larm', 'engine', 'armor'] as const) expect(POOL.filter((c) => c.part === part)).toHaveLength(8);
+    for (const s of ['S', 'H', 'D', 'C']) expect(POOL.filter((c) => c.part === 'core' && c.suit === s)).toHaveLength(1);
   });
   it('素体デッキ8枚：各スートの単色素体が2枚ずつ', () => {
     expect(CHASSIS_DECK).toHaveLength(8);
@@ -22,21 +23,22 @@ describe('パーツプールと素体', () => {
       expect(CHASSIS_DECK.filter((code) => code === ch[0].code)).toHaveLength(2);
     }
   });
-  it('7枚から5部位が揃う確率は約28%', () => {
+  it('7枚から5部位が揃う確率：試行と厳密値が一致', () => {
+    expect(PART_COUNT.core).toBe(4);
+    const exact = probAllParts(PARTS);
     const r = createRng(1);
     let hit = 0;
     const N = 40000;
     for (let i = 0; i < N; i++) if (hasAllParts(shuffle([...POOL], r.next).slice(0, 7))) hit++;
-    expect(hit / N).toBeGreaterThan(0.25);
-    expect(hit / N).toBeLessThan(0.31);
+    expect(Math.abs(hit / N - exact)).toBeLessThan(0.01);
   });
 });
 
 describe('組み立て', () => {
   const ch = chassisByCode('F-02'); // ♥専用・標準
   it('枠のルール', () => {
-    expect(isValidLoadout([find('S', 'core', 'core', 0), find('H', 'core', 'core', 0)])).toBe(true);
-    expect(isValidLoadout([find('S', 'core', 'core', 0), find('H', 'core', 'core', 0), find('D', 'core', 'core', 0)])).toBe(false);
+    expect(isValidLoadout([find('S', 'core', 'core', 0)])).toBe(true);
+    expect(isValidLoadout([find('S', 'core', 'core', 0), find('H', 'core', 'core', 0)])).toBe(false);
     expect(isValidLoadout([find('S', 'rarm', 'A'), find('H', 'rarm', 'B')])).toBe(false);
   });
   it('すべて加算：ベース＋装備＋ボーナス', () => {
@@ -62,7 +64,7 @@ describe('組み立て', () => {
     const withH = autoBuild([...seven.slice(1), find('H', 'core', 'core', 0)], ch, T);
     expect(withH.cards.filter((c) => c.part === 'core').map((c) => c.suit)).toEqual(['H']);
     expect(isValidLoadout([find('S', 'core', 'core', 0)], ch)).toBe(false);
-    expect(isValidLoadout([find('H', 'core', 'core', 0), find('H', 'core', 'core', 1)], ch)).toBe(true);
+    expect(isValidLoadout([find('H', 'core', 'core', 0)], ch)).toBe(true);
   });
   it('コンプリートはコア以外の4部位が揃えば成立（コアは不要）', () => {
     const four = [find('S', 'rarm', 'A'), find('H', 'larm', 'B'), find('D', 'engine', 'A'), find('C', 'armor', 'B')];
@@ -72,8 +74,8 @@ describe('組み立て', () => {
     const b = autoBuild([...four, find('S', 'core', 'core', 0), find('C', 'core', 'core', 0), find('D', 'rarm', 'B')], ch, T);
     expect(b.complete).toBe(true);
   });
-  it('自動選択：コア2枚とコンプリートの比較で評価値が大きい方', () => {
-    const seven = [find('H', 'core', 'core', 0), find('H', 'core', 'core', 1), find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('D', 'rarm', 'B')];
+  it('自動選択：全組み合わせの中で評価値が最大', () => {
+    const seven = [find('H', 'core', 'core', 0), find('S', 'core', 'core', 0), find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('D', 'rarm', 'B')];
     const b = autoBuild(seven, ch, T);
     expect(isValidLoadout(b.cards, ch)).toBe(true);
     // 全組み合わせで最大であること

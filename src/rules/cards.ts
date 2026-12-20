@@ -1,4 +1,4 @@
-// パーツプール40枚（4スート × 5部位 × 2枚）と素体デッキ10枚
+// パーツプール36枚（4スート × [右武装・左武装・エンジン・装甲 の A/B ＋ コア1枚]）と素体デッキ8枚
 import type { Tendency } from './params';
 
 export type Suit = 'S' | 'H' | 'D' | 'C';
@@ -14,7 +14,7 @@ export const PART_LABEL: Record<Part, string> = { rarm: '右武装', larm: '左�
 export type Kind = 'A' | 'B' | 'core';
 
 export interface Card {
-  /** 0..39 */
+  /** 0..35 */
   id: number;
   suit: Suit;
   part: Part;
@@ -26,13 +26,38 @@ export function makePool(): Card[] {
   let id = 0;
   for (const suit of SUITS)
     for (const part of PARTS)
-      for (const k of [0, 1]) out.push({ id: id++, suit, part, kind: part === 'core' ? 'core' : k === 0 ? 'A' : 'B' });
+      for (const k of part === 'core' ? [0] : [0, 1]) out.push({ id: id++, suit, part, kind: part === 'core' ? 'core' : k === 0 ? 'A' : 'B' });
   return out;
 }
 
 export const POOL: readonly Card[] = makePool();
-/** 各部位のプール内枚数（4スート × 2枚） */
-export const PER_PART = 8;
+/** 各部位のプール内枚数（コア以外は 4スート × A/B の8枚、コアは各スート1枚の4枚） */
+export const PART_COUNT: Record<Part, number> = { rarm: 8, larm: 8, engine: 8, armor: 8, core: 4 };
+
+const choose = (n: number, k: number) => {
+  if (k < 0 || k > n) return 0;
+  let r = 1;
+  for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i;
+  return r;
+};
+
+/** プールから draw 枚引いたとき、指定した部位がすべて1枚以上含まれる確率（包除原理による厳密値） */
+export function probAllParts(required: readonly Part[], draw = 7): number {
+  const total = POOL.length;
+  let p = 0;
+  for (let mask = 0; mask < 1 << required.length; mask++) {
+    let missing = 0;
+    let bits = 0;
+    required.forEach((part, i) => {
+      if (mask & (1 << i)) {
+        missing += PART_COUNT[part];
+        bits++;
+      }
+    });
+    p += (bits % 2 ? -1 : 1) * choose(total - missing, draw);
+  }
+  return p / choose(total, draw);
+}
 
 export function kindLabel(c: Card): string {
   if (c.kind === 'core') return '出力底上げ';

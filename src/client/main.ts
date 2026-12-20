@@ -1,6 +1,6 @@
 // ロボット組み立てポーカー：画面（タイトル・テーブル・戦闘・結果・ラボ）
 import './style.css';
-import { CHASSIS, type Card, PARTS, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
+import { CHASSIS, type Card, PARTS, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
 import { type Build, autoBuild, hasAllParts, remainingByPart } from '../rules/build';
 import { runBattle } from '../rules/battle';
 import { DEFAULT_TUNING, SLIDERS, type Tuning } from '../rules/params';
@@ -469,7 +469,7 @@ function labScreen(): string {
 
     <section class="card-panel">
       <h2>検証</h2>
-      <div class="brow"><button class="btn" data-act="check-prob">全部位が揃う確率</button><button class="btn" data-act="check-order">2人戦の序列チェック</button></div>
+      <div class="brow"><button class="btn" data-act="check-prob">部位が揃う確率</button><button class="btn" data-act="check-order">2人戦の序列チェック</button></div>
       <div id="labout">${labOut}</div>
     </section>
   </main>`;
@@ -596,13 +596,21 @@ function checkProb() {
   const N = 40000;
   let hit = 0;
   let hit4 = 0;
+  let hitCore = 0;
   for (let k = 0; k < N; k++) {
     const d = shuffle([...POOL], r.next).slice(0, 7);
     if (hasAllParts(d)) hit++;
+    if (d.some((c) => c.part === 'core' && c.suit === 'S')) hitCore++;
     if (new Set(d.filter((c) => c.part !== 'core').map((c) => c.part)).size === 4) hit4++;
   }
-  labOut = `<p>7枚に5部位すべてが含まれる確率：<b>${((hit / N) * 100).toFixed(1)}%</b>（${fmt(N)}回の試行／仕様書の想定 約28%）</p>
-    <p>7枚にコア以外の4部位（＝部位コンプリートの条件）が含まれる確率：<b>${((hit4 / N) * 100).toFixed(1)}%</b></p>`;
+  const pc = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const four = ['rarm', 'larm', 'engine', 'armor'] as const;
+  labOut = `<p class="sm">プール${POOL.length}枚から7枚（手札2＋場5）。${fmt(N)}回の試行と厳密値</p><div class="scroll"><table>
+    <tr><th></th><th>試行</th><th>厳密値</th></tr>
+    <tr><td>5部位すべてが含まれる</td><td><b>${pc(hit / N)}</b></td><td>${pc(probAllParts(PARTS))}</td></tr>
+    <tr><td>コア以外の4部位（部位コンプリートの条件）</td><td><b>${pc(hit4 / N)}</b></td><td>${pc(probAllParts(four))}</td></tr>
+    <tr><td>素体と同じスートのコアが含まれる</td><td><b>${pc(hitCore / N)}</b></td><td>${pc(7 / POOL.length)}</td></tr>
+  </table></div>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;
 }
@@ -615,7 +623,7 @@ function checkOrder() {
   let acts = 0;
   let comp = 0;
   let suit = 0;
-  let core2 = 0;
+  let coreIn = 0;
   let timeouts = 0;
   for (let k = 0; k < N; k++) {
     const { builds, battle } = dealLab(100000 + k, 2);
@@ -628,7 +636,7 @@ function checkOrder() {
     for (const x of builds) {
       if (x.complete) comp++;
       if (x.suit) suit++;
-      if (x.cards.filter((c) => c.part === 'core').length === 2) core2++;
+      if (x.cards.some((c) => c.part === 'core')) coreIn++;
     }
   }
   const pct = (v: number, d: number) => `${((v / d) * 100).toFixed(1)}%`;
@@ -640,7 +648,7 @@ function checkOrder() {
     <tr><td>時間切れ</td><td>${pct(timeouts, N)}</td></tr>
     <tr><td>部位コンプリートの成立率（機体あたり）</td><td>${pct(comp, N * 2)}</td></tr>
     <tr><td>スート統一の成立率</td><td>${pct(suit, N * 2)}</td></tr>
-    <tr><td>コア2枚積みを選んだ率</td><td>${pct(core2, N * 2)}</td></tr>
+    <tr><td>コアを組み込めた率</td><td>${pct(coreIn, N * 2)}</td></tr>
   </table></div><p class="sm">${fmt(N)}回の2人戦（現在のパラメータ）。評価値は自動組み立ての指標で、戦闘の勝敗とは別物です。この差が大きいほど「数値上強そうでも相性で負ける」場面が多くなります。</p>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;

@@ -1,5 +1,5 @@
 // ロボットの組み立てと性能計算。すべて加算：S = S_base + ΣP_i + B_c + B_s + B_f
-import { type Card, type Chassis, PARTS, matchesAffinity } from './cards';
+import { type Card, type Chassis, PARTS, PART_COUNT, matchesAffinity } from './cards';
 import { BASE, BONUS_VALUES, PART_VALUES, type Stats, type Tuning, ZERO, addStats, rating } from './params';
 
 export interface Build {
@@ -42,13 +42,13 @@ export function canEquip(c: Card, ch: Chassis): boolean {
   return c.part !== 'core' || c.suit === ch.suit;
 }
 
-/** 装備の組が枠のルールを満たすか（同じ部位は1つまで、コアのみ2枚まで、合計5枠。素体を渡すとコアのスートも見る） */
+/** 装備の組が枠のルールを満たすか（各部位1つまで、合計5枠。素体を渡すとコアのスートも見る） */
 export function isValidLoadout(cards: Card[], ch?: Chassis): boolean {
   if (cards.length > 5) return false;
   if (ch && !cards.every((c) => canEquip(c, ch))) return false;
   const n: Record<string, number> = {};
   for (const c of cards) n[c.part] = (n[c.part] ?? 0) + 1;
-  for (const p of PARTS) if ((n[p] ?? 0) > (p === 'core' ? 2 : 1)) return false;
+  for (const p of PARTS) if ((n[p] ?? 0) > 1) return false;
   return true;
 }
 
@@ -104,7 +104,7 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
       const c = available[i];
       count++;
       if (c.part === 'core') {
-        if (++cores > 2) ok = false;
+        if (++cores > 1) ok = false;
       } else {
         const bit = 1 << PART_BIT[c.part];
         if (partsMask & bit) ok = false;
@@ -154,9 +154,9 @@ export function hasAllParts(cards: Card[]): boolean {
   return new Set(cards.map((c) => c.part)).size === 5;
 }
 
-/** プール40枚のうち、見えていないカードの部位ごとの残り枚数。素体を渡すとコアは組み込める（同じスートの）2枚だけ数える */
+/** 見えていないカードの部位ごとの残り枚数。素体を渡すとコアは組み込める（同じスートの）1枚だけ数える */
 export function remainingByPart(seen: Card[], ch?: Chassis): Record<string, number> {
-  const out: Record<string, number> = { rarm: 8, larm: 8, engine: 8, armor: 8, core: ch ? 2 : 8 };
+  const out: Record<string, number> = { ...PART_COUNT, core: ch ? 1 : PART_COUNT.core };
   for (const c of seen) if (!ch || canEquip(c, ch)) out[c.part]--;
   return out;
 }

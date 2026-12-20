@@ -98,7 +98,6 @@ main { padding: 0 16px 40px; }
 .bd.comp { background: var(--hz); }
 .bd.suit { background: #8fd3a5; }
 .bd.aff { background: #a9c6ff; }
-.bd.core2 { background: #f2b6c6; }
 .bd.pop { animation: pop .7s ease-out; }
 @keyframes pop { 0% { transform: scale(.4); } 55% { transform: scale(1.35); } 100% { transform: scale(1); } }
 .bk td, .bk th { text-align: right; font: 600 13px var(--d); padding: 4px 6px; }
