@@ -1,6 +1,6 @@
 // テーブル進行：テキサスホールデム準拠のベッティング（2〜5人・サイドポット・脱落）と、
 // ショーダウンでの自動組み立て → ATB 戦闘 → ポット配分。状態はプレーンな JSON。
-import { type Card, CHASSIS, type Chassis, POOL } from '../rules/cards';
+import { type Card, CHASSIS, CHASSIS_DECK, type Chassis, POOL } from '../rules/cards';
 import { type Build, autoBuild } from '../rules/build';
 import { type BattleResult, runBattle } from '../rules/battle';
 import { createRng, shuffle } from '../rules/random';
@@ -166,8 +166,8 @@ export class Table {
     s.street = 0;
     // ディーラーボタンを左隣（次の生存席）へ
     s.button = this.next(s.button, this.alive);
-    // 素体デッキ：10枚を使い切ったら作り直す
-    if (!s.chassisDeck.length) s.chassisDeck = shuffle(CHASSIS.map((c) => c.code), () => this.rand());
+    // 素体デッキ：8枚を使い切ったら作り直す
+    if (!s.chassisDeck.length) s.chassisDeck = shuffle([...CHASSIS_DECK], () => this.rand());
     s.chassis = s.chassisDeck.shift()!;
     // パーツプールは毎ハンドリセット
     const deck = shuffle([...POOL], () => this.rand());

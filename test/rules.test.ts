@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CHASSIS, POOL, PER_PART, type Card, chassisByCode } from '../src/rules/cards';
+import { CHASSIS, CHASSIS_DECK, POOL, PER_PART, type Card, chassisByCode } from '../src/rules/cards';
 import { autoBuild, computeBuild, hasAllParts, isValidLoadout } from '../src/rules/build';
 import { runBattle } from '../src/rules/battle';
-import { DEFAULT_TUNING as T, PART_VALUES, BASE } from '../src/rules/params';
+import { DEFAULT_TUNING as T, PART_VALUES, BASE, BONUS_VALUES } from '../src/rules/params';
 import { createRng, shuffle } from '../src/rules/random';
 
 const find = (suit: string, part: string, kind: string, nth = 0) => POOL.filter((c) => c.suit === suit && c.part === part && c.kind === kind)[nth];
@@ -14,10 +14,13 @@ describe('パーツプールと素体', () => {
     expect(uniq.size).toBe(36);
     for (const part of ['rarm', 'larm', 'engine', 'armor', 'core']) expect(POOL.filter((c) => c.part === part)).toHaveLength(PER_PART);
   });
-  it('素体10枚：軽量3・標準4・重装3', () => {
-    expect(CHASSIS).toHaveLength(10);
-    const n = (t: string) => CHASSIS.filter((c) => c.tendency === t).length;
-    expect([n('light'), n('standard'), n('heavy')]).toEqual([3, 4, 3]);
+  it('素体デッキ8枚：各スートの単色素体が2枚ずつ', () => {
+    expect(CHASSIS_DECK).toHaveLength(8);
+    for (const s of ['S', 'H', 'D', 'C']) {
+      const ch = CHASSIS.filter((c) => c.suit === s);
+      expect(ch).toHaveLength(1);
+      expect(CHASSIS_DECK.filter((code) => code === ch[0].code)).toHaveLength(2);
+    }
   });
   it('7枚から5部位が揃う確率は約28%', () => {
     const r = createRng(1);
@@ -30,7 +33,7 @@ describe('パーツプールと素体', () => {
 });
 
 describe('組み立て', () => {
-  const ch = chassisByCode('F-02'); // ♥専用・大・標準
+  const ch = chassisByCode('F-02'); // ♥専用・標準
   it('枠のルール', () => {
     expect(isValidLoadout([find('S', 'core', 'core', 0), find('H', 'core', 'core', 0)])).toBe(true);
     expect(isValidLoadout([find('S', 'core', 'core', 0), find('H', 'core', 'core', 0), find('D', 'core', 'core', 0)])).toBe(false);
@@ -42,9 +45,9 @@ describe('組み立て', () => {
     expect(b.complete).toBe(true);
     expect(b.suit).toBe(true);
     expect(b.affinityCount).toBe(5);
-    const expectMob = BASE.standard.mob + 3 + 1 + 5 + 0 + 2 + 3 + 3 + 5 * 1;
+    const expectMob = BASE.standard.mob + 3 + 1 + 5 + 0 + 2 + 3 + 3 + 5 * BONUS_VALUES.affinity.mob;
     expect(b.stats.mob).toBe(expectMob);
-    const expectRed = BASE.standard.red + PART_VALUES.armor.B.red + PART_VALUES.core.red + 1 + 1;
+    const expectRed = BASE.standard.red + PART_VALUES.armor.B.red + PART_VALUES.core.red + 1 + 1 + 5 * BONUS_VALUES.affinity.red;
     expect(b.stats.red).toBe(expectRed);
   });
   it('装備ゼロでも素の性能で戦える', () => {

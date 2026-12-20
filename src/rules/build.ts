@@ -59,7 +59,7 @@ export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
   const affinityCount = cards.filter((c) => matchesAffinity(ch, c)).length;
   const bComplete = complete ? scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t) : ZERO;
   const bSuit = suit ? scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t) : ZERO;
-  const per = ch.bonus === 'big' ? addStats(ZERO, BONUS_VALUES.affinityBig, t.affinityBig) : addStats(ZERO, BONUS_VALUES.affinityMid, t.affinityMid);
+  const per = addStats(ZERO, BONUS_VALUES.affinity, t.affinity);
   const bAff = scaleRed(addStats(ZERO, per, affinityCount), t);
   let stats = addStats(base, parts);
   stats = addStats(stats, bComplete);
@@ -74,7 +74,7 @@ const PART_BIT: Record<string, number> = { rarm: 0, larm: 1, engine: 2, armor: 3
 function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
   const n = available.length;
   const baseR = rating(baseStats(ch, t));
-  const per = ch.bonus === 'big' ? addStats(ZERO, BONUS_VALUES.affinityBig, t.affinityBig) : addStats(ZERO, BONUS_VALUES.affinityMid, t.affinityMid);
+  const per = addStats(ZERO, BONUS_VALUES.affinity, t.affinity);
   const affR = rating(scaleRed(per, t));
   const compR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.complete, t.completeBonus), t));
   const suitR = rating(scaleRed(addStats(ZERO, BONUS_VALUES.suit, t.suitBonus), t));

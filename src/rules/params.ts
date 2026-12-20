@@ -36,8 +36,8 @@ export const PART_VALUES = {
 export const BONUS_VALUES = {
   complete: { mob: 3, fire: 4, hp: 25, red: 1 },
   suit: { mob: 3, fire: 4, hp: 25, red: 1 },
-  affinityBig: { mob: 1, fire: 2, hp: 8, red: 0 },
-  affinityMid: { mob: 1, fire: 1, hp: 4, red: 0 },
+  /** 素体の適正スートに合うカード1枚ごと（大きめ） */
+  affinity: { mob: 2, fire: 3, hp: 10, red: 1 },
 } as const;
 
 /** 自動組み立ての評価値 = Σ ステータス × 重み（加算式なので最大値は一意） */
@@ -54,8 +54,8 @@ export interface Tuning {
   reductionScale: number;
   completeBonus: number;
   suitBonus: number;
-  affinityBig: number;
-  affinityMid: number;
+  /** B_f 適正ボーナスの倍率 */
+  affinity: number;
   /** 機動 → ATB ゲージ速度（%/秒 = 機動 × 係数） */
   gaugeCoef: number;
   /** 軽量 / 標準 / 重装のベース差（標準からの差分の倍率） */
@@ -79,8 +79,7 @@ export const DEFAULT_TUNING: Tuning = {
   reductionScale: 1,
   completeBonus: 1,
   suitBonus: 1,
-  affinityBig: 1,
-  affinityMid: 1,
+  affinity: 1,
   gaugeCoef: 8,
   tendencySpread: 1,
   tieJitter: 0.03,
@@ -107,8 +106,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'reductionScale', label: '軽減値の大きさ', priority: '高', min: 0, max: 3, step: 0.1, note: '機動型と火力型の釣り合い' },
   { key: 'completeBonus', label: 'B_c コンプリートボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '約28%で出る役の価値' },
   { key: 'suitBonus', label: 'B_s スート統一ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: 'レア役の見返り' },
-  { key: 'affinityBig', label: 'B_f 適正ボーナス（大）', priority: '中', min: 0, max: 3, step: 0.1, note: '単色素体' },
-  { key: 'affinityMid', label: 'B_f 適正ボーナス（中）', priority: '中', min: 0, max: 3, step: 0.1, note: '二色素体・方向性素体' },
+  { key: 'affinity', label: 'B_f 適正ボーナス', priority: '中', min: 0, max: 3, step: 0.1, note: '素体のスートに合うカード1枚ごと' },
   { key: 'gaugeCoef', label: '機動 → ゲージ速度', priority: '中', min: 2, max: 20, step: 0.5, note: '戦闘の尺とテンポ' },
   { key: 'tendencySpread', label: '軽量/標準/重装のベース差', priority: '低', min: 0, max: 2.5, step: 0.1, note: '回ごとの戦闘の雰囲気' },
   { key: 'tieJitter', label: '同格時の揺らぎ幅', priority: '低', min: 0.005, max: 0.2, step: 0.005, note: '引き分けの決着のつき方' },

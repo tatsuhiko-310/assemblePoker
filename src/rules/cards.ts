@@ -45,38 +45,34 @@ export function cardLabel(c: Card): string {
 }
 
 // ---------------------------------------------------------------- 素体
-export type AffinityRule = { type: 'suit'; suits: Suit[] } | { type: 'kind'; kind: 'A' | 'B' };
-
+// 素体の適正は1つのスートだけ。各スート同じ素体が2枚ずつ、デッキは計8枚
 export interface Chassis {
   code: string;
   name: string;
-  rule: AffinityRule;
-  bonus: 'big' | 'mid';
+  suit: Suit;
   tendency: Tendency;
 }
 
 export const CHASSIS: readonly Chassis[] = [
-  { code: 'F-01', name: 'スペード専用機', rule: { type: 'suit', suits: ['S'] }, bonus: 'big', tendency: 'heavy' },
-  { code: 'F-02', name: 'ハート専用機', rule: { type: 'suit', suits: ['H'] }, bonus: 'big', tendency: 'standard' },
-  { code: 'F-03', name: 'ダイヤ専用機', rule: { type: 'suit', suits: ['D'] }, bonus: 'big', tendency: 'light' },
-  { code: 'F-04', name: 'クラブ専用機', rule: { type: 'suit', suits: ['C'] }, bonus: 'big', tendency: 'heavy' },
-  { code: 'F-05', name: '軍民共用機', rule: { type: 'suit', suits: ['S', 'H'] }, bonus: 'mid', tendency: 'standard' },
-  { code: 'F-06', name: '重工競技機', rule: { type: 'suit', suits: ['D', 'C'] }, bonus: 'mid', tendency: 'standard' },
-  { code: 'F-07', name: '黒機', rule: { type: 'suit', suits: ['S', 'C'] }, bonus: 'mid', tendency: 'standard' },
-  { code: 'F-08', name: '赤機', rule: { type: 'suit', suits: ['H', 'D'] }, bonus: 'mid', tendency: 'light' },
-  { code: 'F-09', name: '高速機', rule: { type: 'kind', kind: 'A' }, bonus: 'mid', tendency: 'light' },
-  { code: 'F-10', name: '重砲機', rule: { type: 'kind', kind: 'B' }, bonus: 'mid', tendency: 'heavy' },
+  { code: 'F-01', name: 'スペード専用機', suit: 'S', tendency: 'heavy' },
+  { code: 'F-02', name: 'ハート専用機', suit: 'H', tendency: 'standard' },
+  { code: 'F-03', name: 'ダイヤ専用機', suit: 'D', tendency: 'light' },
+  { code: 'F-04', name: 'クラブ専用機', suit: 'C', tendency: 'heavy' },
 ];
+
+/** 同じ素体を何枚ずつデッキに入れるか */
+export const CHASSIS_COPIES = 2;
+/** 素体デッキ（コードの並び。シャッフルして1ハンド1枚ずつ公開） */
+export const CHASSIS_DECK: readonly string[] = CHASSIS.flatMap((c) => Array.from({ length: CHASSIS_COPIES }, () => c.code));
 
 export function chassisByCode(code: string): Chassis {
   return CHASSIS.find((c) => c.code === code)!;
 }
 
 export function matchesAffinity(ch: Chassis, c: Card): boolean {
-  return ch.rule.type === 'suit' ? ch.rule.suits.includes(c.suit) : c.kind === ch.rule.kind;
+  return c.suit === ch.suit;
 }
 
 export function affinityText(ch: Chassis): string {
-  if (ch.rule.type === 'suit') return `${ch.rule.suits.map((s) => SUIT_MARK[s]).join('または')}パーツ1枚につき`;
-  return ch.rule.kind === 'A' ? '高機動パーツ1枚につき' : '高火力パーツ1枚につき';
+  return `${SUIT_MARK[ch.suit]}パーツ1枚につき`;
 }

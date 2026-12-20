@@ -36,7 +36,7 @@ export function chassisHtml(ch: Chassis, cls = ''): string {
   return `<div class="chs ${ch.tendency} ${cls}">
     <div class="code">${esc(ch.code)}</div>
     <div class="cn">${esc(ch.name)}</div>
-    <div class="ca">${esc(affinityText(ch))}<b class="bz ${ch.bonus}">ボーナス${ch.bonus === 'big' ? '大' : '中'}</b></div>
+    <div class="ca">${esc(affinityText(ch))}<b class="bz big">適正ボーナス</b></div>
     <div class="ct">ベース傾向：${TENDENCY_LABEL[ch.tendency]}</div></div>`;
 }
 
