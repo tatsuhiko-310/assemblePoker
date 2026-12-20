@@ -52,13 +52,16 @@ export function isValidLoadout(cards: Card[], ch?: Chassis): boolean {
   return true;
 }
 
+/** B_c：コアを除く4部位（右腕・左腕・エンジン・装甲）が揃っていれば成立。コアの有無は問わない */
+export const COMPLETE_PARTS = ['rarm', 'larm', 'engine', 'armor'] as const;
+
 export function computeBuild(cards: Card[], ch: Chassis, t: Tuning): Build {
   const base = baseStats(ch, t);
   let parts = ZERO;
   for (const c of cards) parts = addStats(parts, partValue(c));
   parts = scaleRed(parts, t);
-  // B_c：5枠が全て異なる部位で埋まっている
-  const complete = cards.length === 5 && new Set(cards.map((c) => c.part)).size === 5;
+  // B_c：コア以外の4部位が揃っている
+  const complete = COMPLETE_PARTS.every((p) => cards.some((c) => c.part === p));
   // B_s：装備したカードのスートが全て同じ（最少枚数あり）
   const suit = cards.length >= t.suitMinCards && cards.every((c) => c.suit === cards[0].suit);
   // B_f：適正に合致するカード1枚ごと
@@ -112,7 +115,7 @@ function bestMask(available: Card[], ch: Chassis, t: Tuning): number {
       r += cardR[i];
     }
     if (!ok || count > 5) continue;
-    if (count === 5 && cores === 1 && partsMask === 15) r += compR;
+    if (partsMask === 15) r += compR;
     if (sameSuit && count >= t.suitMinCards) r += suitR;
     if (r > bestR + 1e-9 || Math.abs(r - bestR) <= 1e-9) {
       const key = available

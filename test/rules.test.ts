@@ -59,11 +59,18 @@ describe('組み立て', () => {
     const seven = [find('S', 'core', 'core', 0), find('C', 'core', 'core', 0), find('H', 'rarm', 'A'), find('H', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('S', 'rarm', 'B')];
     const b = autoBuild(seven, ch, T); // ♥専用
     expect(b.cards.some((c) => c.part === 'core')).toBe(false);
-    expect(b.complete).toBe(false);
     const withH = autoBuild([...seven.slice(1), find('H', 'core', 'core', 0)], ch, T);
     expect(withH.cards.filter((c) => c.part === 'core').map((c) => c.suit)).toEqual(['H']);
     expect(isValidLoadout([find('S', 'core', 'core', 0)], ch)).toBe(false);
     expect(isValidLoadout([find('H', 'core', 'core', 0), find('H', 'core', 'core', 1)], ch)).toBe(true);
+  });
+  it('コンプリートはコア以外の4部位が揃えば成立（コアは不要）', () => {
+    const four = [find('S', 'rarm', 'A'), find('H', 'larm', 'B'), find('D', 'engine', 'A'), find('C', 'armor', 'B')];
+    expect(computeBuild(four, ch, T).complete).toBe(true);
+    expect(computeBuild(four.slice(0, 3), ch, T).complete).toBe(false);
+    // スートの合わないコアしかなくても、4部位でコンプリートを選ぶ
+    const b = autoBuild([...four, find('S', 'core', 'core', 0), find('C', 'core', 'core', 0), find('D', 'rarm', 'B')], ch, T);
+    expect(b.complete).toBe(true);
   });
   it('自動選択：コア2枚とコンプリートの比較で評価値が大きい方', () => {
     const seven = [find('H', 'core', 'core', 0), find('H', 'core', 'core', 1), find('S', 'rarm', 'A'), find('S', 'larm', 'A'), find('D', 'engine', 'B'), find('C', 'armor', 'B'), find('D', 'rarm', 'B')];

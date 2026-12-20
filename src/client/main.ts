@@ -595,11 +595,14 @@ function checkProb() {
   const r = createRng(12345);
   const N = 40000;
   let hit = 0;
+  let hit4 = 0;
   for (let k = 0; k < N; k++) {
     const d = shuffle([...POOL], r.next).slice(0, 7);
     if (hasAllParts(d)) hit++;
+    if (new Set(d.filter((c) => c.part !== 'core').map((c) => c.part)).size === 4) hit4++;
   }
-  labOut = `<p>7枚に5部位すべてが含まれる確率：<b>${((hit / N) * 100).toFixed(1)}%</b>（${fmt(N)}回の試行／仕様書の想定 約28%）</p>`;
+  labOut = `<p>7枚に5部位すべてが含まれる確率：<b>${((hit / N) * 100).toFixed(1)}%</b>（${fmt(N)}回の試行／仕様書の想定 約28%）</p>
+    <p>7枚にコア以外の4部位（＝部位コンプリートの条件）が含まれる確率：<b>${((hit4 / N) * 100).toFixed(1)}%</b></p>`;
   const el = app.querySelector('#labout');
   if (el) el.innerHTML = labOut;
 }
