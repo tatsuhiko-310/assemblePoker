@@ -1,4 +1,4 @@
-// パーツプール36枚（4スート × [右武装・左武装・エンジン・装甲 の A/B ＋ コア1枚]）と素体デッキ8枚
+// パーツプール36枚（各スート：右武装・左武装・エンジン・装甲を2枚ずつ ＋ コア1枚。性能は部位ごとに全スート共通）と素体デッキ8枚
 import type { Tendency } from './params';
 
 export type Suit = 'S' | 'H' | 'D' | 'C';
@@ -11,14 +11,14 @@ export const PARTS: readonly Part[] = ['rarm', 'larm', 'engine', 'armor', 'core'
 export const PART_LABEL: Record<Part, string> = { rarm: '右武装', larm: '左武装', engine: 'エンジン', armor: '装甲', core: 'コア' };
 
 /** A=高機動型 B=高火力型（装甲は B=高体力高軽減）。コアは同一カード */
-export type Kind = 'A' | 'B' | 'core';
 
 export interface Card {
   /** 0..35 */
   id: number;
   suit: Suit;
   part: Part;
-  kind: Kind;
+  /** 同じカードの何枚目か（コア以外は2枚ずつ） */
+  copy: number;
 }
 
 export function makePool(): Card[] {
@@ -26,7 +26,7 @@ export function makePool(): Card[] {
   let id = 0;
   for (const suit of SUITS)
     for (const part of PARTS)
-      for (const k of part === 'core' ? [0] : [0, 1]) out.push({ id: id++, suit, part, kind: part === 'core' ? 'core' : k === 0 ? 'A' : 'B' });
+      for (const k of part === 'core' ? [0] : [0, 1]) out.push({ id: id++, suit, part, copy: k });
   return out;
 }
 
@@ -59,14 +59,11 @@ export function probAllParts(required: readonly Part[], draw = 7): number {
   return p / choose(total, draw);
 }
 
-export function kindLabel(c: Card): string {
-  if (c.kind === 'core') return '出力底上げ';
-  if (c.part === 'armor') return c.kind === 'A' ? '高機動' : '重装甲';
-  return c.kind === 'A' ? '高機動' : '高火力';
-}
+/** 部位の役割（カードの小見出し）。性能は部位ごとに全スート共通 */
+export const PART_ROLE: Record<Part, string> = { rarm: '主砲', larm: '副砲', engine: '推進', armor: '防護', core: '出力底上げ' };
 
 export function cardLabel(c: Card): string {
-  return `${SUIT_MARK[c.suit]}${PART_LABEL[c.part]}${c.kind === 'core' ? '' : `（${kindLabel(c)}）`}`;
+  return `${SUIT_MARK[c.suit]}${PART_LABEL[c.part]}`;
 }
 
 // ---------------------------------------------------------------- 素体

@@ -12,7 +12,7 @@ function arm(card: Card | undefined, x: number, dir: 1 | -1): string {
   if (!card) return `<rect x="${x - 5}" y="${y}" width="10" height="26" rx="5" fill="${DARK}"/><circle cx="${x}" cy="${y + 28}" r="5" fill="${BODY}"/>`;
   const c = SUIT_COLOR[card.suit];
   const gx = dir > 0 ? x - 2 : x - 24;
-  if (card.kind === 'A')
+  if (card.part === 'larm')
     return `<g class="p-arm"><rect x="${x - 5}" y="${y}" width="10" height="24" rx="4" fill="${DARK}"/>
       <rect x="${gx}" y="${y + 18}" width="26" height="7" rx="3" fill="${c}"/><rect x="${dir > 0 ? x + 22 : x - 28}" y="${y + 19.5}" width="8" height="4" fill="${DARK}"/></g>`;
   return `<g class="p-arm"><rect x="${x - 7}" y="${y}" width="14" height="22" rx="4" fill="${DARK}"/>
@@ -32,10 +32,10 @@ export function robotSvg(tendency: Tendency, cards: Card[], opts: { flip?: boole
   const torsoTop = 46;
   const eng = engine
     ? `<g class="p-engine"><rect x="${60 - w / 2 - 6}" y="${torsoTop - 8}" width="${w + 12}" height="18" rx="5" fill="${SUIT_COLOR[engine.suit]}"/>
-        ${engine.kind === 'A' ? `<path d="M${60 - w / 2 - 2} ${torsoTop + 10} l4 12 l4 -12z M${60 + w / 2 - 6} ${torsoTop + 10} l4 12 l4 -12z" fill="#ffb02e"/>` : `<rect x="${60 - w / 2 - 4}" y="${torsoTop - 12}" width="10" height="8" fill="${DARK}"/><rect x="${60 + w / 2 - 6}" y="${torsoTop - 12}" width="10" height="8" fill="${DARK}"/>`}</g>`
+        <path d="M${60 - w / 2 - 2} ${torsoTop + 10} l4 12 l4 -12z M${60 + w / 2 - 6} ${torsoTop + 10} l4 12 l4 -12z" fill="#ffb02e"/></g>`
     : '';
   const arm2 = armor
-    ? `<g class="p-armor"><rect x="${60 - w / 2 - (armor.kind === 'B' ? 4 : 1)}" y="${torsoTop + 2}" width="${w + (armor.kind === 'B' ? 8 : 2)}" height="${armor.kind === 'B' ? 30 : 22}" rx="6" fill="${SUIT_COLOR[armor.suit]}"/>
+    ? `<g class="p-armor"><rect x="${60 - w / 2 - 4}" y="${torsoTop + 2}" width="${w + 8}" height="30" rx="6" fill="${SUIT_COLOR[armor.suit]}"/>
         <rect x="${60 - w / 2 + 2}" y="${torsoTop + 5}" width="${w - 4}" height="5" rx="2" fill="rgba(255,255,255,.35)"/></g>`
     : '';
   const coreHtml = cores.length

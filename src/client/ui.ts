@@ -1,5 +1,5 @@
 // 表示用の部品
-import { type Card, type Chassis, PART_LABEL, SUIT_MAKER, SUIT_MARK, affinityText, kindLabel } from '../rules/cards';
+import { type Card, type Chassis, PART_LABEL, SUIT_MAKER, SUIT_MARK, affinityText, PART_ROLE } from '../rules/cards';
 import { type Build, partValue } from '../rules/build';
 import { AFFINITY_TIER_LABEL, STAT_LABEL, type Stats, TENDENCY_LABEL } from '../rules/params';
 import { SUIT_COLOR } from './robot';
@@ -22,10 +22,10 @@ function addsText(c: Card): string {
 /** パーツカード。数字（ランク）は持たない：スート・部位・型だけ */
 export function cardHtml(c: Card, o: { cls?: string; big?: boolean; aff?: boolean } = {}): string {
   const ng = c.part === 'core' && o.aff === false;
-  return `<div class="pc ${o.big ? 'big' : ''} ${c.part} k${c.kind} ${ng ? 'ng' : ''} ${o.cls ?? ''}" style="--sc:${SUIT_COLOR[c.suit]}" title="${esc(SUIT_MAKER[c.suit])} ${esc(PART_LABEL[c.part])}">
+  return `<div class="pc ${o.big ? 'big' : ''} ${c.part} ${ng ? 'ng' : ''} ${o.cls ?? ''}" style="--sc:${SUIT_COLOR[c.suit]}" title="${esc(SUIT_MAKER[c.suit])} ${esc(PART_LABEL[c.part])}">
     <div class="pt"><b>${SUIT_MARK[c.suit]}</b>${o.aff ? '<i class="aff">適</i>' : ''}</div>
     <div class="pp">${SHORT[c.part]}</div>
-    <div class="pk">${esc(kindLabel(c))}</div>
+    <div class="pk">${esc(PART_ROLE[c.part])}</div>
     ${o.big ? `<div class="pa">${addsText(c)}</div>` : ''}${ng ? '<div class="ngm">組込不可</div>' : ''}</div>`;
 }
 
@@ -78,12 +78,12 @@ export const HELP_HTML = `
 <li>10ハンドでチップ最多の人が勝ち。チップが0になると脱落。</li>
 </ul>
 <h3>パーツ（36枚）</h3>
-<p>各スート9枚 × 4スート。カードに数字はありません。右武装・左武装・エンジン・装甲は「高機動」と「低機動・高火力（装甲は高体力高軽減）」の2種、コアは各スート1枚。</p>
+<p>各スート9枚 × 4スート。カードに数字はありません。右武装・左武装・エンジン・装甲は各スート同じカードが2枚、コアは各スート1枚。性能は部位ごとに決まっていて、スートによる違いはありません（スートはボーナスの判定に使います）。</p>
 <p><b>コアは素体と同じスートのものしか組み込めません。</b>スートの違うコアは「組込不可」と表示され、組み立てに使われません。</p>
 <p>右武装・左武装・エンジン・装甲はプール全体で<b>8枚</b>ずつ、コアは4枚（使えるのは素体と同じスートの1枚だけ）。見えていない残り枚数から「あと1枚が来るか」を読めます。</p>
 <h3>枠のルール</h3>
 <ul><li>5枠（右腕・左腕・エンジン・装甲・コア）。同じ部位は1つまで。</li>
-<li>A型（高機動）と B型（高火力・装甲は高体力高軽減）は性格がはっきり分かれます。B型の武装と装甲は機動が下がります。</li>
+<li>右武装＝火力、左武装＝火力と機動、エンジン＝機動、装甲＝体力と軽減、コア＝全体の底上げ。</li>
 <li>装備が足りない部位は素体の素の性能のまま。装備ゼロでも普通に戦う。</li></ul>
 <h3>性能はすべて足し算</h3>
 <p>ステータス ＝ 素体ベース ＋ 装備 ＋ B_c（部位コンプリート：右腕・左腕・エンジン・装甲の4部位が揃う。コアは不要）＋ B_s（スート統一：適正スート以外で、装備が全部同じスート。3枚／4枚）＋ B_f（適正：素体と同じスートの装備枚数で段階的に上がる）</p>

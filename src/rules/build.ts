@@ -34,14 +34,9 @@ export function baseStats(ch: Chassis, t: Tuning): Stats {
   );
 }
 
-/** 装備1枚の加算値。kindSpread で A型／B型の差を広げたり縮めたりする */
-export function partValue(c: Card, t: Tuning = DEFAULT_TUNING): Stats {
-  if (c.part === 'core') return PART_VALUES.core;
-  const { A, B } = PART_VALUES[c.part];
-  const v = PART_VALUES[c.part][c.kind as 'A' | 'B'];
-  const k = t.kindSpread ?? 1;
-  const mid = (a: number, b: number, x: number) => (a + b) / 2 + (x - (a + b) / 2) * k;
-  return { mob: mid(A.mob, B.mob, v.mob), fire: mid(A.fire, B.fire, v.fire), hp: mid(A.hp, B.hp, v.hp), red: mid(A.red, B.red, v.red) };
+/** 装備1枚の加算値（部位ごとに全スート共通） */
+export function partValue(c: Card, _t: Tuning = DEFAULT_TUNING): Stats {
+  return PART_VALUES[c.part];
 }
 
 /** コアは素体と同じスートのものしか組み込めない（他の部位はどのスートでも可） */
