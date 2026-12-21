@@ -324,8 +324,3 @@ svg.equip { animation: pop .4s ease-out; }
   font: 800 9px var(--f); padding: 0 3px; border-radius: 3px; white-space: nowrap; }
 .pc.big.ng .ngm { font-size: 12px; }
 
-/* 素体の札（各自に配られる） */
-.chtag { --sc: #888; display: inline-flex; align-items: center; gap: 3px; font: 700 10px var(--d); background: #fff; color: #141618; border-radius: 4px; padding: 0 5px 0 0; overflow: hidden; white-space: nowrap; border: 1px solid var(--sc); }
-.chtag b { background: var(--sc); color: #fff; padding: 0 4px; font-size: 11px; }
-.seatch { margin-top: 3px; }
-.fch { margin: 2px 0; }

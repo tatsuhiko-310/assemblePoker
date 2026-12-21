@@ -41,11 +41,6 @@ export function chassisHtml(ch: Chassis, cls = ''): string {
     <div class="ct">ベース傾向：${TENDENCY_LABEL[ch.tendency]}</div></div>`;
 }
 
-/** 素体の小さな札（席や戦闘で使う） */
-export function chassisTag(ch: Chassis): string {
-  return `<span class="chtag ${ch.tendency}" style="--sc:${SUIT_COLOR[ch.suit]}" title="${esc(ch.name)}"><b>${SUIT_MARK[ch.suit]}</b>${esc(ch.code)} ${TENDENCY_LABEL[ch.tendency]}</span>`;
-}
-
 export function statsLine(s: Stats): string {
   return `<span class="sl"><em>機</em>${num(s.mob)}</span><span class="sl"><em>火</em>${num(s.fire)}</span><span class="sl"><em>体</em>${num(s.hp)}</span><span class="sl"><em>軽</em>${num(s.red)}</span>`;
 }
@@ -78,8 +73,7 @@ export const HELP_HTML = `
 <h2>遊び方</h2>
 <p>手札2枚と場の共有カード5枚、計7枚から最大5枚を自動で選んでロボットを組み上げ、ショーダウンに残った全員の機体が<b>ATB戦闘</b>で戦います。最後まで残った機体の持ち主がポットを獲得します。</p>
 <ul>
-<li>進行はテキサスホールデムと同じ：プリフロップ → フロップ3枚 → ターン1枚 → リバー1枚。</li>
-<li>素体はハンドごとに<b>1人1枚ずつ</b>配られ、全員に公開されます（席の横の札）。同じ場のカードでも、素体のスートと重さが違うので組み上がる機体が変わります。</li>
+<li>進行はテキサスホールデムと同じ：プリフロップ → フロップ3枚 → ターン1枚 → リバー1枚。素体はハンド開始時に1枚が場に公開され、全員がその素体で組み立てます。</li>
 <li>全員が降りて1人だけ残ったら、戦闘なしでポット獲得。</li>
 <li>10ハンドでチップ最多の人が勝ち。チップが0になると脱落。</li>
 </ul>
