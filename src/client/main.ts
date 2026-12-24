@@ -1,868 +1,766 @@
-// ロボット組み立てポーカー：画面（タイトル・テーブル・戦闘・結果・ラボ）
+// 画面：タイトル → 待合室 → 卓 → 結果。描画は状態から毎回組み立て、差分で演出を付ける。
 import './style.css';
-import { CHASSIS, CHASSIS_DECK, chassisByCode, type Card, PARTS, affinityOdds, probAllParts, PART_LABEL, POOL, SUIT_MARK, matchesAffinity } from '../rules/cards';
-import { type Build, affinityBonus, autoBuild, compBonus, hasAllParts, remainingByPart } from '../rules/build';
-import { runBattle } from '../rules/battle';
-import { type AffinityTier, DEFAULT_TUNING, SLIDERS, type Stats, type Tuning, rating } from '../rules/params';
-import { createRng, shuffle } from '../rules/random';
-import { Table, type TableState } from '../game/table';
-import { decide, visibleBoard } from '../game/bot';
-import { robotSvg } from './robot';
-import { Replay, type ReplayFighter, fighterCard, floatText, pulse } from './replay';
-import { HELP_HTML, backHtml, partLayoutHtml, bonusBadges, breakdownHtml, cardHtml, chassisHtml, esc, fmt, num, statsLine } from './ui';
+import type { RoomView, ServerMsg } from '../game/protocol';
+import type { RoomState } from '../game/room';
+import type { TableView } from '../game/view';
+import { boardTotalDist, bustRate } from '../game/odds';
+import { parseHint } from '../game/bot';
+import { DEFAULT_TUNING, TUNING_RANGE, clampTuning, type Tuning } from '../rules/params';
+import { ROOM } from '../rules/params';
+import { sum } from '../rules/cards';
+import { LocalConnection, WsConnection, createRoom, roomExists, type Connection } from './net';
 
-type Screen = 'title' | 'table' | 'battle' | 'lab' | 'end';
-
-interface Saved {
-  table: TableState | null;
-  screen: Screen;
-  viewedHand: number;
-  playerName: string;
-  cpuCount: number;
-}
-
+const SOLO_ONLY = import.meta.env.VITE_SOLO === 'true';
+const KEY = 'dungeon-tavern';
 const app = document.getElementById('app')!;
-const CPU_NAMES = ['ボルト', 'ナット', 'ギア', 'リベット'];
-const TUNING_KEY = 'robot-assembly-poker:tuning';
 
-let tuning: Tuning = loadTuning();
-let table: Table | null = null;
+// ---------- 状態 ----------
+type Screen = 'title' | 'room';
 let screen: Screen = 'title';
-let viewedHand = 0;
-let playerName = 'あなた';
-let cpuCount = 2;
+let conn: Connection | null = null;
+let room: RoomView | null = null;
+let prev: RoomView | null = null;
+let status: 'connecting' | 'open' | 'closed' = 'open';
+let toast = '';
+let toastTimer: number | undefined;
+let busyTitle = false;
+let raiseTo: number | null = null;
 let raiseOpen = false;
-let raiseTo = 0;
-let fast = false;
-let cpuTimer = 0;
-let replay: Replay | null = null;
-let modal: string | null = null;
-let labSeed = 1;
-let labCount = 2;
-let labReplay: Replay | null = null;
-let labOut = '';
+const openDetails = new Set<string>();
+let dbg = { bust: false, peek: false, kinds: false };
+/** 演出の再生中（デバッグの再生ボタン）に、本物の状態の代わりに見せる場の公開枚数 */
+let replayShown: number | null = null;
 
-function loadTuning(): Tuning {
+const load = <T,>(k: string, d: T): T => {
   try {
-    const raw = localStorage.getItem(TUNING_KEY);
-    if (raw) return { ...DEFAULT_TUNING, ...JSON.parse(raw) };
+    const v = localStorage.getItem(`${KEY}:${k}`);
+    return v ? { ...d, ...JSON.parse(v) } : d;
   } catch {
-    /* 保存できない環境では既定値 */
+    return d;
   }
-  return { ...DEFAULT_TUNING };
-}
-function saveTuning() {
+};
+const save = (k: string, v: unknown) => {
   try {
-    localStorage.setItem(TUNING_KEY, JSON.stringify(tuning));
+    localStorage.setItem(`${KEY}:${k}`, JSON.stringify(v));
   } catch {
-    /* noop */
+    /* 保存できない環境 */
   }
-}
+};
+let tuning: Tuning = clampTuning(load('tuning', DEFAULT_TUNING));
+let myName: string = load('profile', { name: '' }).name;
+dbg = load('debug', dbg);
 
-// ───────── 共通 ─────────
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-function header(extra = ''): string {
-  return `<header class="hdr"><button class="ghost" data-act="home">ロボット組み立てポーカー</button><div class="hx">${extra}<button class="ghost" data-act="help">ルール</button></div></header>`;
-}
-
-function modalHtml(): string {
-  if (!modal) return '';
-  return `<div class="modal" data-act="close-modal"><div class="sheet" data-stop>${modal}<button class="btn wide" data-act="close-modal">閉じる</button></div></div>`;
-}
-
-function render() {
-  if (screen !== 'battle') {
-    replay?.stop();
-    replay = null;
-  }
-  if (screen !== 'lab') {
-    labReplay?.stop();
-    labReplay = null;
-  }
-  let html = '';
-  if (screen === 'title') html = titleScreen();
-  else if (screen === 'table' && table) html = tableScreen(table);
-  else if (screen === 'battle' && table) html = battleScreen(table);
-  else if (screen === 'end' && table) html = endScreen(table);
-  else if (screen === 'lab') html = labScreen();
-  else html = titleScreen();
-  app.innerHTML = html + modalHtml();
-  if (screen === 'battle' && table) mountBattle(table);
-  schedule();
-}
-
-function setModal(html: string | null) {
-  modal = html;
-  const old = app.querySelector('.modal');
-  if (old) old.remove();
-  if (html) app.insertAdjacentHTML('beforeend', modalHtml());
-}
-
-// ───────── タイトル ─────────
-
-function titleScreen(): string {
-  const resume = table && table.s.phase !== 'gameEnd';
-  return `${header()}<main class="title">
-    <div class="hero">${robotSvg('standard', POOL.filter((c) => [0, 13, 25, 37, 38].includes(c.id)))}</div>
-    <h1>ロボット組み立て<br>ポーカー</h1>
-    <p class="lead">配られたパーツで機体を組み、賭けて、戦わせる。勝ち残った機体の持ち主がポットを総取り。</p>
-    ${resume ? `<button class="btn primary wide" data-act="resume">続きから（ハンド ${table!.s.handNo}/${table!.s.tuning.handCount}）</button>` : ''}
-    <section class="card-panel">
-      <label class="fld">名前<input id="pname" maxlength="10" value="${esc(playerName)}"></label>
-      <div class="fld">CPU の人数<div class="seg">${[1, 2, 3, 4].map((n) => `<button data-act="cpu" data-n="${n}" class="${n === cpuCount ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-      <p class="sm">${cpuCount + 1}人で対戦・${tuning.handCount}ハンド・持ち点 ${fmt(tuning.startingChips)}（SB ${tuning.sb} / BB ${tuning.bb}）</p>
-      <button class="btn primary wide" data-act="start">${resume ? '新しく始める' : 'ゲーム開始'}</button>
-    </section>
-    <button class="btn wide" data-act="lab">調整ラボ（パラメータ・演出・検証）</button>
-    <details class="rules"><summary>遊び方</summary>${HELP_HTML}</details>
-  </main>`;
-}
-
-function startGame() {
-  const inp = document.getElementById('pname') as HTMLInputElement | null;
-  playerName = (inp?.value.trim() || 'あなた').slice(0, 10);
-  const names = [{ name: playerName, cpu: false }, ...CPU_NAMES.slice(0, cpuCount).map((n) => ({ name: n, cpu: true }))];
-  table = Table.create(names, { ...tuning }, (Math.random() * 2 ** 32) >>> 0);
-  viewedHand = 0;
-  fast = false;
-  raiseOpen = false;
-  screen = 'table';
+function showToast(msg: string) {
+  toast = msg;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast = '';
+    render();
+  }, 3200);
   render();
 }
 
-// ───────── テーブル ─────────
-
-const POS: Record<number, string[]> = { 1: ['t'], 2: ['tl', 'tr'], 3: ['l', 't', 'r'], 4: ['l', 'tl', 'tr', 'r'] };
-
-function badges(t: Table, i: number): string {
-  const s = t.s;
-  const b: string[] = [];
-  if (i === s.button) b.push('<i class="bdg btn-d">D</i>');
-  if (i === s.sbSeat) b.push('<i class="bdg">SB</i>');
-  if (i === s.bbSeat) b.push('<i class="bdg">BB</i>');
-  return b.join('');
-}
-
-function myBuild(t: Table): { build: Build; seen: Card[] } {
-  const me = t.s.seats[0];
-  const seen = [...me.hole, ...visibleBoard(t)];
-  return { build: autoBuild(seen, t.chassisOf(0), t.s.tuning), seen };
-}
-
-function seatHtml(t: Table, i: number, pos: string): string {
-  const s = t.s;
-  const p = s.seats[i];
-  const showdown = s.phase !== 'bet' && s.result?.kind === 'battle' && s.result.participants.includes(i);
-  const cls = [
-    'seat',
-    `pos-${pos}`,
-    s.toAct === i ? 'turn' : '',
-    p.folded ? 'folded' : '',
-    p.out ? 'out' : '',
-    s.result?.awards.some((a) => a.seat === i) && s.phase !== 'bet' ? 'won' : '',
-  ].join(' ');
-  const cards = p.out ? '' : showdown ? p.hole.map((c) => cardHtml(c, { cls: 'sm' })).join('') : p.folded ? '' : backHtml() + backHtml();
-  return `<div class="${cls}">
-    <div class="ava"><span>${esc(p.name.slice(0, 1))}</span></div>
-    <div class="plate"><div class="nm">${esc(p.name)}${badges(t, i)}</div><div class="stack">${p.out ? '脱落' : fmt(p.chips)}</div></div>
-    <div class="hole">${cards}</div>
-    ${p.lastAction && !p.out ? `<div class="lastact">${esc(p.lastAction)}</div>` : ''}
-    ${p.bet ? `<div class="betchip"><span>${fmt(p.bet)}</span></div>` : ''}
-  </div>`;
-}
-
-function tableScreen(t: Table): string {
-  const s = t.s;
-  const n = s.seats.length;
-  const pos = POS[n - 1];
-  const board = visibleBoard(t);
-  const me = s.seats[0];
-  const { build, seen } = myBuild(t);
-  const used = new Set(build.cards.map((c) => c.id));
-  const ch = t.chassisOf(0);
-  const boardHtml = partLayoutHtml(board, (c) => ({ cls: used.has(c.id) && !me.folded ? 'used' : '', aff: matchesAffinity(ch, c) }), 5 - board.length);
-  const street = ['プリフロップ', 'フロップ', 'ターン', 'リバー'][s.street];
-  const rem = remainingByPart(seen, ch);
-  const have = new Set(build.cards.map((c) => c.part));
-  const missing = PARTS.filter((p) => !have.has(p));
-
-  return `<div class="tbl">
-    ${header(`<span class="hand">ハンド ${s.handNo}/${s.tuning.handCount}</span>`)}
-    <div class="oval">
-      ${s.seats
-        .slice(1)
-        .map((_, k) => seatHtml(t, k + 1, pos[k]))
-        .join('')}
-      <div class="tcenter">
-        <div class="pot">ポット <b>${fmt(t.pot())}</b><small>${s.phase === 'bet' ? street : ''}</small></div>
-        <div class="board">${boardHtml}</div>
-        ${resultPanel(t)}
-      </div>
-      <div class="tblock">${chassisHtml(ch, 'bp reveal')}<div class="dwg"><small>SHEET</small><b>${String(s.handNo).padStart(2, '0')}/${s.tuning.handCount}</b></div></div>
-      ${me.bet ? `<div class="betchip mine"><span>${fmt(me.bet)}</span></div>` : ''}
-    </div>
-    <section class="mine-area ${s.toAct === 0 ? 'turn' : ''} ${me.folded || me.out ? 'dim' : ''}">
-      <div class="myrow">
-        <div class="myplate"><div class="nm">${esc(me.name)}${badges(t, 0)}</div><div class="stack">${me.out ? '脱落' : fmt(me.chips)}</div>${me.lastAction ? `<div class="la">${esc(me.lastAction)}</div>` : ''}</div>
-        <div class="myhole">${me.hole.map((c, k) => cardHtml(c, { big: true, cls: `f${k} ${used.has(c.id) && !me.folded ? 'used' : ''}`, aff: matchesAffinity(ch, c) })).join('')}</div>
-      </div>
-      ${
-        me.out
-          ? ''
-          : `<button class="now" data-act="mybuild">
-        <div class="nrobot">${robotSvg(ch.tendency, build.cards, { cls: 'mini' })}</div>
-        <div class="ninfo"><div class="nt">現在の機体 <small>（手札＋公開された場から自動で最大化）</small></div>
-          <div class="nstats">${statsLine(build.stats)}</div>
-          <div class="nb">${bonusBadges(build) || '<span class="sm">ボーナスなし</span>'}</div>
-          ${missing.length ? `<div class="miss">未装備：${missing.map((p) => `${PART_LABEL[p]}<small>（残り${rem[p]}枚）</small>`).join('・')}</div>` : ''}
-        </div></button>`
-      }
-      ${dock(t)}
-    </section>
-    <details class="log"><summary>ログ</summary><ol>${s.log
-      .slice(-30)
-      .reverse()
-      .map((l) => `<li>${esc(l.text)}</li>`)
-      .join('')}</ol></details>
-  </div>`;
-}
-
-function resultPanel(t: Table): string {
-  const s = t.s;
-  if (s.phase === 'bet' || !s.result) return '';
-  if (s.result.kind === 'fold') {
-    const a = s.result.awards[0];
-    return `<div class="respanel"><b>${esc(s.seats[a.seat].name)}</b> がポット ${fmt(a.amount)} を獲得<small>全員が降りたので戦闘なし</small>
-      <button class="btn primary" data-act="next">${nextLabel(t)}</button></div>`;
-  }
-  return `<div class="respanel">ショーダウン<button class="btn primary" data-act="watch">戦闘を見る</button></div>`;
-}
-
-function nextLabel(t: Table): string {
-  const s = t.s;
-  const alive = s.seats.filter((p) => !p.out).length;
-  return alive <= 1 || s.handNo >= s.tuning.handCount ? '最終結果へ' : '次のハンドへ';
-}
-
-function dock(t: Table): string {
-  const s = t.s;
-  const me = s.seats[0];
-  if (s.phase !== 'bet') return '';
-  const l = t.legal(0);
-  if (!l) {
-    const who = s.toAct != null ? s.seats[s.toAct].name : '';
-    const watching = me.folded || me.out;
-    return `<div class="dock wait"><span>${watching ? '観戦中' : ''}${who ? `${esc(who)} が考え中…` : ''}</span>${watching ? `<button class="btn" data-act="fast">${fast ? '早送り中' : '早送り'}</button>` : ''}</div>`;
-  }
-  const pot = t.pot();
-  if (raiseOpen && l.raiseMin != null) {
-    const presets = [
-      ['最小', l.raiseMin],
-      ['½ポット', s.currentBet + Math.round(pot / 2 / 100) * 100],
-      ['ポット', s.currentBet + Math.round(pot / 100) * 100],
-    ] as [string, number][];
-    return `<div class="dock raise">
-      <div class="rrow">${presets
-        .filter(([, v]) => v >= l.raiseMin! && v <= l.raiseMax!)
-        .map(([lb, v]) => `<button class="btn sm" data-act="preset" data-v="${v}">${lb}</button>`)
-        .join('')}<output id="rv">${fmt(raiseTo)}</output></div>
-      <input id="rslider" type="range" min="${l.raiseMin}" max="${l.raiseMax}" step="100" value="${raiseTo}" aria-label="レイズ額">
-      <div class="brow"><button class="btn" data-act="raise-cancel">戻る</button><button class="btn primary" data-act="raise-go">${raiseTo >= l.raiseMax! ? 'オールイン' : `${fmt(raiseTo)} にレイズ`}</button></div></div>`;
-  }
-  return `<div class="dock">
-    <button class="btn fold" data-act="fold">フォールド</button>
-    ${l.check ? '<button class="btn" data-act="check">チェック</button>' : `<button class="btn" data-act="call">コール ${fmt(l.call!)}</button>`}
-    ${l.raiseMin != null ? `<button class="btn" data-act="raise-open">${s.currentBet ? 'レイズ' : 'ベット'}</button>` : ''}
-    <button class="btn allin" data-act="allin">オールイン ${fmt(l.allIn + me.bet)}</button></div>`;
-}
-
-function afterAction() {
-  raiseOpen = false;
-  if (table && table.s.phase === 'result') {
-    fast = false;
-    // ショーダウンの手札を一瞬見せてから戦闘へ
-    if (table.s.result?.kind === 'battle') {
-      const hand = table.s.handNo;
-      setTimeout(() => {
-        if (table && screen === 'table' && table.s.handNo === hand && table.s.phase === 'result' && viewedHand !== hand) {
-          screen = 'battle';
-          render();
-        }
-      }, 1400);
-    }
-  }
-  render();
-}
-
-function schedule() {
-  clearTimeout(cpuTimer);
-  if (!table || screen !== 'table') return;
-  const s = table.s;
-  if (s.phase !== 'bet' || s.toAct == null || !s.seats[s.toAct].cpu) return;
-  const delay = fast ? 90 : 650 + Math.random() * 650;
-  cpuTimer = window.setTimeout(() => {
-    if (!table || table.s.toAct == null) return;
-    const i = table.s.toAct;
-    table.act(i, decide(table, i, Math.random));
-    afterAction();
-  }, delay);
-}
-
-function humanAct(type: 'fold' | 'check' | 'call' | 'allin' | 'raise') {
-  if (!table) return;
-  const err = type === 'raise' ? table.act(0, { type, to: raiseTo }) : table.act(0, { type });
-  if (err) {
-    setModal(`<p>${esc(err)}</p>`);
-    return;
-  }
-  afterAction();
-}
-
-function myBuildModal() {
-  if (!table) return;
-  const { build, seen } = myBuild(table);
-  const ch = table.chassisOf(0);
-  const rem = remainingByPart(seen, ch);
-  setModal(`<h2>現在の機体</h2>${chassisHtml(ch)}
-    <div class="mb-robot">${robotSvg(ch.tendency, build.cards)}</div>
-    <div class="cards-row">${build.cards.map((c) => cardHtml(c, { big: true, aff: matchesAffinity(ch, c) })).join('') || '<p class="sm">装備なし（素体のまま戦う）</p>'}</div>
-    <div class="nb">${bonusBadges(build)}</div>
-    ${breakdownHtml(build)}
-    <h3>見えていないパーツの残り枚数 <small>各部位8枚。コアは素体と同じスートの2枚だけ</small></h3>
-    <div class="remain">${PARTS.map((p) => `<span>${PART_LABEL[p]} <b>${rem[p]}</b></span>`).join('')}</div>`);
-}
-
-// ───────── 戦闘 ─────────
-
-function fightersOf(t: Table): ReplayFighter[] {
-  const r = t.s.result!;
-  return r.participants.map((i) => ({ id: i, name: t.s.seats[i].name, build: r.builds![i], me: i === 0, ch: t.chassisOf(i) }));
-}
-
-function battleScreen(t: Table): string {
-  const s = t.s;
-  const fs = fightersOf(t);
-  return `<div class="arena-wrap">
-    ${header(`<span class="hand">ハンド ${s.handNo}/${s.tuning.handCount}</span>`)}
-    <div class="arena-top">${chassisHtml(t.chassis)}<div class="pot">ポット <b>${fmt(t.pot() || s.result!.awards.reduce((a, b) => a + b.amount, 0))}</b></div></div>
-    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, fs.length === 2 ? k === 1 : false)).join('')}</div>
-    <div class="ctl"><div class="seg">${[1, 2, 4].map((v) => `<button data-act="speed" data-v="${v}" class="${v === 1 ? 'on' : ''}">×${v}</button>`).join('')}</div><button class="btn" data-act="skip">スキップ</button></div>
-    <ol class="blog" id="blog"></ol>
-    <div id="awards"></div>
-  </div>`;
-}
-
-function mountBattle(t: Table) {
-  const host = app.querySelector<HTMLElement>('.arena')!;
-  const blog = app.querySelector<HTMLElement>('#blog')!;
-  const fs = fightersOf(t);
-  replay?.stop();
-  replay = new Replay(
-    host,
-    t.s.result!.battle!,
-    fs,
-    (line) => {
-      blog.insertAdjacentHTML('afterbegin', `<li>${esc(line)}</li>`);
-    },
-    () => showAwards(t),
-  );
-  // ボーナス演出：組み上がった瞬間に役を見せる
-  fs.forEach((f) => {
-    const el = host.querySelector(`.ftr[data-id="${f.id}"]`);
-    el?.querySelectorAll('.bd').forEach((b, k) => setTimeout(() => pulse(b, 'pop', 700), 200 + k * 180));
-  });
-  setTimeout(() => replay?.start(), 900);
-}
-
-function showAwards(t: Table) {
-  viewedHand = t.s.handNo;
-  const s = t.s;
-  const r = s.result!;
-  const el = app.querySelector('#awards');
-  if (!el) return;
-  const potName = (k: number) => (k === 0 ? 'メインポット' : `サイドポット${k}`);
-  el.innerHTML = `<section class="awards">
-    <h2>${esc(s.seats[r.battle!.winner].name)} の機体が勝ち残った</h2>
-    <ul>${r.awards.map((a) => `<li>${potName(a.pot)}：<b>${esc(s.seats[a.seat].name)}</b> +${fmt(a.amount)}</li>`).join('')}</ul>
-    <details><summary>各機体の計算内訳</summary>${r.participants
-      .map((i) => `<h3>${esc(s.seats[i].name)} <small>順位 ${r.battle!.ranking.indexOf(i) + 1}</small></h3><div class="cards-row">${r.builds![i].cards.map((c) => cardHtml(c, { cls: 'sm' })).join('')}</div>${breakdownHtml(r.builds![i])}`)
-      .join('')}</details>
-    <div class="brow"><button class="btn" data-act="back-table">テーブルを見る</button><button class="btn primary" data-act="next">${nextLabel(t)}</button></div>
-  </section>`;
-  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-
-function nextHand() {
-  if (!table) return;
-  table.nextHand();
-  raiseOpen = false;
-  fast = false;
-  screen = table.s.phase === 'gameEnd' ? 'end' : 'table';
-  render();
-}
-
-// ───────── 最終結果 ─────────
-
-function endScreen(t: Table): string {
-  const s = t.s;
-  const order = t.standings();
-  const won = order[0] === 0;
-  return `${header()}<main class="end">
-    <h1>${won ? 'あなたの勝ち' : `${esc(s.seats[order[0]].name)} の勝ち`}</h1>
-    <p class="lead">${s.handNo}ハンドで終了</p>
-    <ol class="stand">${order.map((i, k) => `<li class="${i === 0 ? 'me' : ''}"><span class="rk">${k + 1}</span>${esc(s.seats[i].name)}<b>${fmt(s.seats[i].chips)}</b></li>`).join('')}</ol>
-    <h3>ハンドの記録</h3>
-    <div class="scroll"><table><thead><tr><th>#</th><th>素体</th><th>決着</th><th>獲得</th><th>ポット</th></tr></thead><tbody>${s.history
-      .map(
-        (h) =>
-          `<tr><td>${h.hand}</td><td>${esc(h.chassis)}</td><td>${h.kind === 'fold' ? '降り' : '戦闘'}</td><td>${h.winners.map((w) => esc(s.seats[w].name)).join('・')}</td><td>${fmt(h.pot)}</td></tr>`,
-      )
-      .join('')}</tbody></table></div>
-    <div class="brow"><button class="btn" data-act="home">タイトルへ</button><button class="btn primary" data-act="again">もう一度</button></div>
-  </main>`;
-}
-
-// ───────── ラボ ─────────
-
-function sliderVal(k: keyof Tuning, v: number) {
-  return k === 'startingChips' ? fmt(v) : k === 'handCount' ? String(v) : String(Math.round(v * 1000) / 1000);
-}
-
-function labScreen(): string {
-  return `${header()}<main class="lab">
-    <h1>調整ラボ</h1>
-    <p class="sm">数値はすべて仮の値です。スライダーの変更はこの端末に保存され、<b>次に始めるゲームから</b>反映されます。</p>
-    <section class="card-panel">
-      <h2>調整パラメータ</h2>
-      ${SLIDERS.map(
-        (d) => `<div class="sld"><div class="sh"><span class="pr p${d.priority}">${d.priority}</span>${esc(d.label)}<output data-out="${d.key}">${sliderVal(d.key, tuning[d.key])}</output></div>
-        <input type="range" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${tuning[d.key]}" aria-label="${esc(d.label)}">
-        <div class="sm">${esc(d.note)}</div></div>`,
-      ).join('')}
-      <button class="btn" data-act="reset-tuning">既定値に戻す</button>
-    </section>
-
-    <section class="card-panel">
-      <h2>試作バトル</h2>
-      <p class="sm">ランダムな素体・手札・場で全員の機体を自動で組み、今のパラメータで戦わせます。</p>
-      <div class="fld">人数<div class="seg">${[2, 3, 4, 5].map((n) => `<button data-act="lab-n" data-n="${n}" class="${n === labCount ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-      <div class="brow"><button class="btn primary" data-act="lab-new">新しい配りで戦わせる</button><button class="btn" data-act="lab-again">同じ配りで再戦</button></div>
-      <div id="labbattle"></div>
-    </section>
-
-    <section class="card-panel">
-      <h2>演出の単体確認</h2>
-      <div class="stage" id="stage">${stageHtml()}</div>
-      <div class="fxbtns">
-        <button class="btn sm" data-fx="gauge">ゲージ満タン→行動</button>
-        <button class="btn sm" data-fx="hit">攻撃ヒット</button>
-        <button class="btn sm" data-fx="reduce">軽減</button>
-        <button class="btn sm" data-fx="ko">KO</button>
-        <button class="btn sm" data-fx="complete">ボーナス：コンプリート</button>
-        <button class="btn sm" data-fx="suit">ボーナス：スート統一</button>
-        <button class="btn sm" data-fx="affinity">ボーナス：適正</button>
-        <button class="btn sm" data-fx="equip">装備で外観変化</button>
-        <button class="btn sm" data-fx="chassis">素体公開</button>
-      </div>
-    </section>
-
-    <section class="card-panel">
-      <h2>検証</h2>
-      <div class="brow"><button class="btn" data-act="check-prob">部位が揃う確率</button><button class="btn" data-act="check-order">2人戦の序列チェック</button></div>
-      <div id="labout">${labOut}</div>
-    </section>
-  </main>`;
-}
-
-const STAGE_A = [POOL[0], POOL[2], POOL[5], POOL[7], POOL[8]]; // ♠ 右A・左A・エンジンB・装甲B・コア（スート統一＋コンプリート）
-const STAGE_B = [POOL[11], POOL[22], POOL[34]];
-
-function stageHtml(): string {
-  return `<div class="ftr" data-id="0"><div class="fbody">${robotSvg('standard', STAGE_A)}</div><div class="bar atb"><i style="width:0%"></i></div><div class="fbadges"></div></div>
-    <div class="ftr" data-id="1"><div class="fbody">${robotSvg('heavy', STAGE_B, { flip: true, accent: '#ff6b5a' })}</div><div class="bar atb"><i style="width:0%"></i></div><div class="fbadges"></div></div>
-    <div class="stage-ch"></div>`;
-}
-
-function runFx(kind: string) {
-  const stage = app.querySelector<HTMLElement>('#stage');
-  if (!stage) return;
-  const a = stage.querySelector<HTMLElement>('.ftr[data-id="0"]')!;
-  const b = stage.querySelector<HTMLElement>('.ftr[data-id="1"]')!;
-  a.classList.remove('ko');
-  b.classList.remove('ko');
-  const badge = (cls: string, text: string) => {
-    const box = a.querySelector('.fbadges')!;
-    box.innerHTML = `<span class="bd ${cls}">${text}</span>`;
-    pulse(box.firstElementChild, 'pop', 700);
+// ---------- 接続 ----------
+function attach(c: Connection) {
+  conn?.close();
+  conn = c;
+  screen = 'room';
+  room = null;
+  prev = null;
+  c.onStatus = (s) => {
+    status = s;
+    render();
   };
-  switch (kind) {
-    case 'gauge': {
-      const bar = a.querySelector<HTMLElement>('.atb i')!;
-      bar.style.transition = 'width .8s linear';
-      bar.style.width = '100%';
-      setTimeout(() => {
-        pulse(a.querySelector('.atb'), 'full', 300);
-        pulse(a, 'lunge', 380);
-        bar.style.transition = 'none';
-        bar.style.width = '0%';
-      }, 820);
-      break;
-    }
-    case 'hit':
-      pulse(a, 'lunge', 380);
-      pulse(b, 'hit', 380);
-      floatText(b.querySelector('.fbody')!, '−12', 'dmg');
-      break;
-    case 'reduce':
-      pulse(b, 'hit', 380);
-      floatText(b.querySelector('.fbody')!, '−6', 'dmg');
-      setTimeout(() => floatText(b.querySelector('.fbody')!, '軽減 4', 'red'), 120);
-      break;
-    case 'ko':
-      pulse(b, 'hit', 380);
-      setTimeout(() => {
-        b.classList.add('ko');
-        floatText(b.querySelector('.fbody')!, 'KO', 'ko');
-      }, 300);
-      break;
-    case 'complete':
-      badge('comp', '部位コンプリート');
-      break;
-    case 'suit':
-      badge('suit', `スート統一 ${SUIT_MARK.S}4`);
-      break;
-    case 'affinity':
-      badge('aff', '適正 3');
-      break;
-    case 'equip': {
-      const body = a.querySelector<HTMLElement>('.fbody')!;
-      STAGE_A.forEach((_, k) =>
-        setTimeout(() => {
-          body.innerHTML = robotSvg('standard', STAGE_A.slice(0, k + 1));
-          pulse(body.querySelector('svg'), 'equip', 400);
-        }, k * 420),
-      );
-      body.innerHTML = robotSvg('standard', []);
-      break;
-    }
-    case 'chassis': {
-      const box = stage.querySelector<HTMLElement>('.stage-ch')!;
-      const ch = CHASSIS[Math.floor(Math.random() * CHASSIS.length)];
-      box.innerHTML = chassisHtml(ch, 'reveal');
-      break;
-    }
-  }
-}
-
-function dealLab(seed: number, n: number) {
-  const r = createRng(seed);
-  const t = { ...tuning };
-  const ch = chassisByCode(CHASSIS_DECK[Math.floor(r.next() * CHASSIS_DECK.length)]);
-  const chs = Array.from({ length: n }, () => ch);
-  const deck = shuffle([...POOL], r.next);
-  const board = deck.slice(n * 2, n * 2 + 5);
-  const builds = Array.from({ length: n }, (_, i) => autoBuild([deck[i * 2], deck[i * 2 + 1], ...board], chs[i], t));
-  const battle = runBattle(
-    builds.map((b, i) => ({ id: i, stats: b.stats })),
-    t,
-    r.next,
-  );
-  return { chs, builds, battle, board };
-}
-
-function runLabBattle() {
-  const host = app.querySelector<HTMLElement>('#labbattle');
-  if (!host) return;
-  labReplay?.stop();
-  const { chs, builds, battle, board } = dealLab(labSeed, labCount);
-  const fs: ReplayFighter[] = builds.map((b, i) => ({ id: i, name: `機体${i + 1}`, build: b, me: i === 0, ch: chs[i] }));
-  host.innerHTML = `<div class="lab-top">${chassisHtml(chs[0])}<div class="cards-row">${board.map((c) => cardHtml(c, { cls: 'sm', aff: matchesAffinity(chs[0], c) })).join('')}</div></div>
-    <div class="arena n${fs.length}">${fs.map((f, k) => fighterCard(f, fs.length === 2 && k === 1)).join('')}</div>
-    <div class="ctl"><span class="sm">シード ${labSeed}</span><button class="btn sm" data-act="lab-skip">スキップ</button></div>
-    <ol class="blog" id="labblog"></ol>`;
-  const blog = host.querySelector<HTMLElement>('#labblog')!;
-  labReplay = new Replay(
-    host.querySelector('.arena')!,
-    battle,
-    fs,
-    (line) => blog.insertAdjacentHTML('afterbegin', `<li>${esc(line)}</li>`),
-    () => {},
-  );
-  labReplay.start();
-}
-
-function checkProb() {
-  const r = createRng(12345);
-  const N = 40000;
-  let hit = 0;
-  let hit4 = 0;
-  let hitCore = 0;
-  for (let k = 0; k < N; k++) {
-    const d = shuffle([...POOL], r.next).slice(0, 7);
-    if (hasAllParts(d)) hit++;
-    if (d.some((c) => c.part === 'core' && c.suit === 'S')) hitCore++;
-    if (new Set(d.filter((c) => c.part !== 'core').map((c) => c.part)).size === 4) hit4++;
-  }
-  const pc = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
-  const four = ['rarm', 'larm', 'engine', 'armor'] as const;
-  const odds = affinityOdds();
-  const bR = (v: Stats) => num(Math.round(rating(v) * 10) / 10);
-  labOut = `<p class="sm">プール${POOL.length}枚から7枚（手札2＋場5）。${fmt(N)}回の試行と厳密値</p><div class="scroll"><table>
-    <tr><th></th><th>試行</th><th>厳密値</th></tr>
-    <tr><td>5部位すべてが含まれる</td><td><b>${pc(hit / N)}</b></td><td>${pc(probAllParts(PARTS))}</td></tr>
-    <tr><td>コア以外の4部位（部位コンプリートの条件）</td><td><b>${pc(hit4 / N)}</b></td><td>${pc(probAllParts(four))}</td></tr>
-    <tr><td>素体と同じスートのコアが含まれる</td><td><b>${pc(hitCore / N)}</b></td><td>${pc(7 / POOL.length)}</td></tr>
-  </table></div>
-  <h3>適正スートのパーツが集まる確率と強さ <small>厳密値。同じ部位は1枠なので「装備できる枚数」で数える。ボーナスは評価値（今のパラメータ）</small></h3>
-  <div class="scroll"><table>
-    <tr><th></th><th>ちょうど</th><th>以上</th><th>ボーナス</th></tr>
-    ${[1, 2, 3, 4].map((k) => `<tr><td>適正パーツ ${k}枚</td><td>${pc(odds.exactly[k])}</td><td><b>${pc(odds.atLeast[k])}</b></td><td>${bR(affinityBonus(k as AffinityTier, tuning))}</td></tr>`).join('')}
-    <tr><td>適正コンプ（右腕・左腕・エンジン・装甲がすべて適正スート）</td><td></td><td><b>${pc(odds.fourComplete)}</b></td><td>${bR(affinityBonus('comp', tuning))}</td></tr>
-    <tr><td>適正フルコンプ（コア込みで5枠すべて適正スート）</td><td></td><td><b>${pc(odds.fiveComplete)}</b></td><td>${bR(affinityBonus('full', tuning))}</td></tr>
-    <tr><td>部位コンプ（スート関係なし・コア以外の4部位）</td><td></td><td><b>${pc(probAllParts(four))}</b></td><td>${bR(compBonus(tuning))}</td></tr>
-  </table></div>
-  <p class="sm">ボーナスは「成立確率 p に対して評価値 ≒ 5 × log2(1/p)」を目安に置いています。適正コンプ・フルコンプには部位コンプのボーナスも加算されます。</p>`;
-  const el = app.querySelector('#labout');
-  if (el) el.innerHTML = labOut;
-}
-
-function checkOrder() {
-  const N = 3000;
-  let higher = 0;
-  let equal = 0;
-  let totalT = 0;
-  let acts = 0;
-  let comp = 0;
-  let suit = 0;
-  let coreIn = 0;
-  const byRole: Record<string, { n: number; win: number }> = {};
-  const diff = { mob: 0, fire: 0, hp: 0, red: 0 };
-  let timeouts = 0;
-  for (let k = 0; k < N; k++) {
-    const { builds, battle } = dealLab(100000 + k, 2);
-    const [a, b] = builds;
-    diff.mob += Math.abs(a.stats.mob - b.stats.mob);
-    diff.fire += Math.abs(a.stats.fire - b.stats.fire);
-    diff.hp += Math.abs(a.stats.hp - b.stats.hp);
-    diff.red += Math.abs(a.stats.red - b.stats.red);
-    if (Math.abs(a.rating - b.rating) < 1e-9) equal++;
-    else if ((a.rating > b.rating ? 0 : 1) === battle.winner) higher++;
-    totalT += battle.log[battle.log.length - 1].t;
-    acts += battle.log.filter((e) => e.kind === 'act').length;
-    if (battle.log.some((e) => e.kind === 'timeout')) timeouts++;
-    for (const x of builds) {
-      if (x.complete) comp++;
-      if (x.suit) suit++;
-      if (x.cards.some((c) => c.part === 'core')) coreIn++;
-    }
-    builds.forEach((x, i) => {
-      const keys = [`aff:${x.affinityTier}`];
-      if (x.complete) keys.push('comp');
-      if (x.suit) keys.push(`suit:${x.cards.length}`);
-      for (const key of keys) {
-        const row = (byRole[key] ??= { n: 0, win: 0 });
-        row.n++;
-        if (battle.winner === i) row.win++;
+  c.onMessage = (m: ServerMsg) => {
+    if (m.type === 'room') {
+      prev = room;
+      room = m.room;
+      if (room.game?.legal == null) {
+        raiseOpen = false;
+        raiseTo = null;
       }
-    });
-  }
-  const pct = (v: number, d: number) => `${((v / d) * 100).toFixed(1)}%`;
-  const roleName: Record<string, string> = {
-    'aff:0': '適正なし', 'aff:1': '適正 1', 'aff:2': '適正 2', 'aff:3': '適正 3', 'aff:4': '適正 4', 'aff:comp': '適正コンプ', 'aff:full': '適正フルコンプ',
-    comp: '部位コンプ', 'suit:3': 'スート統一 3枚', 'suit:4': 'スート統一 4枚',
+      render();
+    } else if (m.type === 'error') {
+      if (!room) {
+        // 入れなかった
+        conn?.close();
+        conn = null;
+        screen = 'title';
+      }
+      showToast(m.message);
+    }
   };
-  const roleRows = Object.keys(roleName)
-    .filter((k) => byRole[k])
-    .map((k) => `<tr><td>${roleName[k]}</td><td>${pct(byRole[k].n, N * 2)}</td><td>${pct(byRole[k].win, byRole[k].n)}</td></tr>`)
+}
+
+function startSolo() {
+  save('tuning', tuning);
+  attach(new LocalConnection(myName || 'あなた', tuning));
+}
+
+async function createOnline() {
+  if (!checkName()) return;
+  busyTitle = true;
+  render();
+  try {
+    const code = await createRoom();
+    attach(new WsConnection(code, myName));
+    setTimeout(() => conn?.send({ type: 'tuning', tuning }), 400);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '部屋を作れませんでした');
+  } finally {
+    busyTitle = false;
+    render();
+  }
+}
+
+async function joinOnline(raw: string) {
+  if (!checkName()) return;
+  const code = raw.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (code.length !== ROOM.codeLength) return showToast(`合言葉は${ROOM.codeLength}文字です`);
+  busyTitle = true;
+  render();
+  const r = await roomExists(code);
+  busyTitle = false;
+  if (!r.ok) return showToast(r.error ?? '入れませんでした');
+  attach(new WsConnection(code, myName));
+}
+
+function checkName(): boolean {
+  if (!myName.trim()) {
+    showToast('名前を入れてください');
+    return false;
+  }
+  return true;
+}
+
+function leave() {
+  conn?.close();
+  conn = null;
+  room = null;
+  prev = null;
+  screen = 'title';
+  render();
+}
+
+// ---------- 共通部品 ----------
+function card(v: number | null, kind: 'dungeon' | 'boss' | 'slot' | 'adv' | 'back', cls = ''): string {
+  if (kind === 'slot') return `<div class="card slot ${cls}"></div>`;
+  if (kind === 'back') return `<div class="card back ${cls}"><span class="mark"></span></div>`;
+  if (kind === 'boss') return `<div class="card boss ${cls}"><span class="mark"></span><span class="cap">伏</span></div>`;
+  return `<div class="card ${kind} ${cls}"><span class="num">${v}</span></div>`;
+}
+
+function slider(key: keyof Tuning, label: string, value: number, attr: string, disabled = false, fmt = (v: number) => String(v)) {
+  const [min, max, step] = TUNING_RANGE[key];
+  return `<label class="slider">
+    <span class="lbl">${label}</span>
+    <input type="range" ${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}" ${disabled ? 'disabled' : ''}>
+    <output class="v num">${fmt(value)}</output>
+  </label>`;
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const TUNING_LABELS: [keyof Tuning, string, ((v: number) => string)?][] = [
+  ['startingChips', '初期チップ'],
+  ['anteBase', 'アンティ初期値'],
+  ['anteInterval', '何ハンドで倍'],
+  ['drinkMult', '酒代（アンティ比）', (v) => `×${v}`],
+  ['liarRate', '嘘つきが外す率', pct],
+];
+
+// ---------- タイトル ----------
+function renderTitle(): string {
+  const online = SOLO_ONLY
+    ? ''
+    : `<section class="panel">
+        <h2>仲間と遊ぶ</h2>
+        <div class="row">
+          <button class="btn" data-act="create" ${busyTitle ? 'disabled' : ''}>部屋を作る</button>
+        </div>
+        <div class="row join">
+          <input id="code" class="code-input" maxlength="${ROOM.codeLength}" placeholder="合言葉" autocomplete="off" autocapitalize="characters" aria-label="合言葉">
+          <button class="btn" data-act="join" ${busyTitle ? 'disabled' : ''}>入る</button>
+        </div>
+      </section>`;
+  return `<div class="title-screen">
+    <header class="logo">
+      <div class="sub">数字だけで遊ぶ、場を越えるポーカー</div>
+      <h1>ダンジョン酒場</h1>
+    </header>
+    <section class="panel">
+      <label class="field"><span>名前</span><input id="name" maxlength="${ROOM.maxNameLength}" value="${esc(myName)}" placeholder="旅人" autocomplete="nickname"></label>
+    </section>
+    <section class="panel">
+      <h2>ひとりで遊ぶ</h2>
+      ${slider('players', '人数（自分込み）', tuning.players, 'data-tune')}
+      ${slider('aggression', 'CPUの強気度', tuning.aggression, 'data-tune')}
+      <details class="more" data-k="more"><summary>卓の設定</summary>
+        ${TUNING_LABELS.map(([k, l, f]) => slider(k, l, tuning[k], 'data-tune', false, f)).join('')}
+        <button class="btn ghost small" data-act="reset-tuning">初期値に戻す</button>
+      </details>
+      <button class="btn primary wide" data-act="solo">CPUと対戦する</button>
+    </section>
+    ${online}
+    ${rulesBlock()}
+  </div>`;
+}
+
+function rulesBlock(): string {
+  return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
+    <p>手札は冒険者（6〜13）の2枚。場はダンジョン（1〜5）の6枚で、ハンドの初めに決まっている。</p>
+    <p>場は 3枚 → 1枚 と開き、そのたびにベットする。最後の2枚（ボス）は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
+    <p><b>場の6枚の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
+    <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた2枚はめくらない。</p>
+    <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。誰が何を知っているかは毎ハンド入れ替わる。酒代はポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
+    <p>アンティは一定ハンドごとに倍になる。チップが尽きたら脱落、最後の1人が勝ち。</p>
+  </details>`;
+}
+
+// ---------- 待合室 ----------
+function renderLobby(r: RoomView): string {
+  const isHost = r.you === r.host;
+  const members = r.members
+    .map(
+      (m, i) => `<li class="${m.connected ? '' : 'off'}">
+        <span class="nm">${esc(m.name)}</span>
+        ${m.cpu ? '<span class="tag">CPU</span>' : ''}
+        ${i === r.host ? '<span class="tag gold">部屋主</span>' : ''}
+        ${i === r.you ? '<span class="tag">あなた</span>' : ''}
+        ${!m.connected ? '<span class="tag dim">切断中</span>' : ''}
+      </li>`,
+    )
     .join('');
-  labOut = `<div class="scroll"><table>
-    <tr><td>評価値が高い方が戦闘でも勝つ割合</td><td><b>${pct(higher, N - equal)}</b></td></tr>
-    <tr><td>評価値が完全に同じだった割合</td><td>${pct(equal, N)}</td></tr>
-    <tr><td>2機の性能差（平均）</td><td>機動 ${num(Math.round((diff.mob / N) * 10) / 10)}・火力 ${num(Math.round((diff.fire / N) * 10) / 10)}・体力 ${num(Math.round(diff.hp / N))}・軽減 ${num(Math.round((diff.red / N) * 10) / 10)}</td></tr>
-    <tr><td>戦闘の平均時間</td><td>${num(Math.round((totalT / N) * 10) / 10)} 秒</td></tr>
-    <tr><td>1戦あたりの平均行動回数</td><td>${num(Math.round((acts / N) * 10) / 10)}</td></tr>
-    <tr><td>時間切れ</td><td>${pct(timeouts, N)}</td></tr>
-    <tr><td>部位コンプリートの成立率（機体あたり）</td><td>${pct(comp, N * 2)}</td></tr>
-    <tr><td>スート統一の成立率</td><td>${pct(suit, N * 2)}</td></tr>
-    <tr><td>コアを組み込めた率</td><td>${pct(coreIn, N * 2)}</td></tr>
-  </table></div>
-  <h3>役ごとの出現率と2人戦の勝率 <small>自動組み立てが実際に選んだ役</small></h3>
-  <div class="scroll"><table><tr><th>役</th><th>出現率</th><th>勝率</th></tr>${roleRows}</table></div>
-  <p class="sm">${fmt(N)}回の2人戦（現在のパラメータ）。評価値は自動組み立ての指標で、戦闘の勝敗とは別物です。この差が大きいほど「数値上強そうでも相性で負ける」場面が多くなります。</p>`;
-  const el = app.querySelector('#labout');
-  if (el) el.innerHTML = labOut;
+  const t = r.tuning;
+  return `<div class="lobby">
+    <header class="bar"><button class="btn ghost small" data-act="leave">退出</button><span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span></header>
+    <section class="panel center">
+      <div class="codelbl">合言葉</div>
+      <div class="code num">${esc(r.code)}</div>
+      <div class="dim small">この4文字を仲間に伝えて、タイトルの「入る」から来てもらう</div>
+    </section>
+    <section class="panel">
+      <h2>席 <span class="num dim">${r.members.length}/4</span></h2>
+      <ul class="members">${members}</ul>
+      ${
+        isHost
+          ? `<div class="row">
+              <button class="btn small" data-act="add-cpu" ${r.members.length >= 4 ? 'disabled' : ''}>CPUを入れる</button>
+              <button class="btn small ghost" data-act="remove-cpu" ${r.members.some((m) => m.cpu) ? '' : 'disabled'}>CPUを外す</button>
+            </div>`
+          : ''
+      }
+    </section>
+    <section class="panel">
+      <h2>卓の設定</h2>
+      ${TUNING_LABELS.map(([k, l, f]) => slider(k, l, t[k], 'data-room-tune', !isHost, f)).join('')}
+      ${slider('actionSeconds', '持ち時間（秒）', t.actionSeconds, 'data-room-tune', !isHost)}
+      ${slider('aggression', 'CPUの強気度', t.aggression, 'data-room-tune', !isHost)}
+    </section>
+    ${
+      isHost
+        ? `<button class="btn primary wide" data-act="start" ${r.members.length < 2 ? 'disabled' : ''}>${r.members.length < 2 ? '2人以上で始められる' : 'この席で始める'}</button>`
+        : '<div class="panel center dim">部屋主が始めるのを待っています</div>'
+    }
+    ${rulesBlock()}
+  </div>`;
 }
 
-// ───────── 入力 ─────────
+// ---------- 卓 ----------
+function seatOrder(g: TableView): number[] {
+  const you = g.you ?? 0;
+  const out: number[] = [];
+  for (let k = 1; k < g.players.length; k++) out.push((you + k) % g.players.length);
+  return out;
+}
 
-app.addEventListener('click', (ev) => {
-  const target = ev.target as HTMLElement;
-  const fx = target.closest<HTMLElement>('[data-fx]');
-  if (fx) {
-    runFx(fx.dataset.fx!);
-    return;
+function outcomeLabel(g: TableView, i: number): string {
+  const p = g.players[i];
+  const r = g.result;
+  if (p.out && !(r && r.eliminated.includes(i))) return '<span class="badge out">脱落</span>';
+  if (p.folded) return '<span class="badge dim">降りた</span>';
+  if (g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && r && r.foldWin == null)) {
+    if (p.fellAt) return `<span class="badge bad">${p.fellAt}枚目で全滅</span>`;
+    if (g.phase !== 'show' && r) {
+      const won = r.pots.some((pt) => pt.winners.includes(i));
+      const d = r.diff[i];
+      return `<span class="badge ${won ? 'good' : ''}">${won ? '勝ち' : '生還'}${d != null ? ` +${d}` : ''}</span>`;
+    }
+    return '<span class="badge">生存中</span>';
   }
-  const el = target.closest<HTMLElement>('[data-act]');
-  if (!el) return;
-  if (el.dataset.act === 'close-modal' && target.closest('[data-stop]') && !target.closest('button')) return;
-  const act = el.dataset.act!;
+  if (r && r.foldWin === i && g.phase !== 'bet') return '<span class="badge good">総取り</span>';
+  if (p.allIn) return '<span class="badge gold">オールイン</span>';
+  return '';
+}
+
+function deltaFloat(g: TableView, i: number): string {
+  const r = g.result;
+  if (!r || g.phase !== 'end') return '';
+  const changedNow = prev?.game?.phase !== 'end' || prev?.game?.handNo !== g.handNo;
+  const d = r.delta[i];
+  if (!d) return '';
+  return `<span class="float ${d > 0 ? 'up' : 'down'} ${changedNow ? 'go' : 'stay'}">${d > 0 ? '+' : ''}${d}</span>`;
+}
+
+function timerBar(r: RoomView, i: number): string {
+  const g = r.game!;
+  if (r.deadline == null || g.turn !== i || g.phase !== 'bet') return '';
+  return `<div class="timer" data-deadline="${r.deadline}" data-total="${r.members[i]?.connected ? r.tuning.actionSeconds * 1000 : 6000}"><i></i></div>`;
+}
+
+/** 全滅した人：落ちた瞬間だけ揺らし、その後は赤い枠のまま */
+function fellClass(g: TableView, i: number): string {
+  const p = g.players[i];
+  if (!p.fellAt) return '';
+  const before = prev?.game && prev.game.handNo === g.handNo ? prev.game.players[i]?.fellAt : null;
+  return before ? 'dead' : 'dead fell';
+}
+
+function renderSeat(r: RoomView, i: number): string {
+  const g = r.game!;
+  const p = g.players[i];
+  const m = r.members[i];
+  const turn = g.phase === 'bet' && g.turn === i;
+  const peek = r.solo && dbg.peek && g.debug && !p.out ? g.debug.hands[i] : null;
+  const hand = p.hand ?? peek;
+  const showHand = hand && hand.length;
+  const drank = p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : '';
+  const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
+  const cls = ['seat', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
+  return `<div class="${cls}" data-seat="${i}">
+    ${g.button === i ? '<span class="dealer" title="ボタン">B</span>' : ''}
+    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
+    <div class="chips num">${p.chips}</div>
+    <div class="mini">${showHand ? hand!.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('') : p.out ? '' : '<span class="mc back"></span><span class="mc back"></span>'}</div>
+    <div class="state">${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}${outcomeLabel(g, i)}</div>
+    ${drank}${hintPeek}
+    ${timerBar(r, i)}
+    ${deltaFloat(g, i)}
+  </div>`;
+}
+
+function renderBoard(g: TableView): string {
+  const shown = replayShown ?? g.shown;
+  const prevShown = replayShown != null ? replayShown - 1 : (prev?.game && prev.game.handNo === g.handNo ? prev.game.shown : 0);
+  const boardVals = replayShown != null && g.debug ? g.debug.board : g.board;
+  const cards: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const v = i < shown ? boardVals[i] : null;
+    const fresh = i < shown && i >= prevShown;
+    if (v != null) cards.push(card(v, 'dungeon', `${fresh ? 'flip' : ''} ${i >= 4 ? 'boss-open' : ''} ${fresh && i >= 4 ? 'slam' : ''}`));
+    else if (i >= 4) cards.push(card(null, 'boss', g.phase === 'bet' ? 'breathe' : g.phase === 'show' ? 'tense' : ''));
+    else cards.push(card(null, 'slot'));
+  }
+  const F = sum(boardVals.slice(0, shown).filter((x): x is number => x != null));
+  const bumped = prev?.game && prev.game.handNo === g.handNo && prev.game.boardSum !== g.boardSum;
+  const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
+  return `<section class="dungeon">
+    <div class="dlabel">ダンジョン<span class="dim">　残り ${6 - shown} 枚</span></div>
+    <div class="cards"><div class="grp">${cards.slice(0, 4).join('')}</div><div class="grp bossgrp">${cards.slice(4).join('')}</div></div>
+    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}">
+      <span class="fl">場の合計</span>
+      <span class="fn num">${F}</span>
+      ${shown < 6 ? `<span class="fq">＋伏せ札 ${6 - shown}枚</span>` : '<span class="fq final">確定</span>'}
+    </div>
+    <div class="pot ${potGone ? 'vanish' : ''}">
+      <span class="pl">ポット</span><span class="pn num">${g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot}</span>
+      ${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}
+    </div>
+  </section>`;
+}
+
+function renderTavern(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const me = g.players[you];
+  const canBuy = g.phase === 'bet' && me.drank == null && !me.folded && !me.out && !me.allIn && me.chips > g.drinkPrice;
+  const pats = g.patrons
+    .map((pt, k) => {
+      const buyers = pt.buyers.map((b) => (b === you ? 'あなた' : g.players[b].name));
+      const kind = r.solo && dbg.kinds && g.debug ? `<span class="kind">${esc(g.debug.patronKinds[k])}</span>` : '';
+      const mine = me.drank === k;
+      return `<button class="patron ${mine ? 'mine' : ''}" data-act="drink" data-patron="${k}" ${canBuy ? '' : 'disabled'}>
+        <span class="pname">${esc(pt.name)}</span>
+        <span class="buyers">${buyers.length ? esc(buyers.join('・')) : '&nbsp;'}</span>
+        ${kind}
+      </button>`;
+    })
+    .join('');
+  const hint = g.myHint
+    ? `<blockquote class="hint ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</blockquote>`
+    : `<div class="hint none">${canBuy ? 'ボスについて何か聞けるかもしれない' : me.drank == null && g.phase === 'bet' && !me.folded && !me.out ? 'チップが足りないと奢れない' : ''}</div>`;
+  return `<section class="tavern">
+    <div class="tlabel">酒場<span class="dim">　一杯 <b class="num">${g.drinkPrice}</b>（ポットに入らない）</span></div>
+    <div class="patrons">${pats}</div>
+    ${hint}
+  </section>`;
+}
+
+function renderMe(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const me = g.players[you];
+  const hand = me.hand ?? [];
+  let risk = '';
+  if (r.solo && dbg.bust && hand.length && !me.out && !me.folded && g.phase !== 'over') {
+    const shown = g.board.filter((c): c is number => c != null);
+    const hint = g.myHint ? parseHint(g.myHint.line) : null;
+    const b = bustRate(sum(hand), boardTotalDist(shown, hint, g.tuning.liarRate));
+    risk = `<div class="risk num">全滅率 ${Math.round(b * 100)}%</div>`;
+  }
+  return `<section class="me ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
+    <div class="hand">${hand.length ? hand.map((v) => card(v, 'adv', prev?.game?.handNo !== g.handNo ? 'deal' : '')).join('') : card(null, 'back') + card(null, 'back')}</div>
+    <div class="info">
+      <div class="who">${esc(me.name)}${g.button === you ? '<span class="dealer">B</span>' : ''}</div>
+      <div class="chips num">${me.chips}</div>
+      <div class="state">${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}${outcomeLabel(g, you)}</div>
+      ${risk}
+    </div>
+    ${timerBar(r, you)}
+    ${deltaFloat(g, you)}
+  </section>`;
+}
+
+function renderActions(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const me = g.players[you];
+  const L = g.legal;
+  if (g.phase === 'over') return '';
+  if (g.phase === 'end') {
+    const ready = r.ready.includes(you);
+    return `<div class="actions"><button class="btn primary wide" data-act="next" ${ready ? 'disabled' : ''}>${ready ? 'ほかの人を待っています' : '次のハンドへ'}${r.nextAt ? ` <span class="num countdown" data-until="${r.nextAt}"></span>` : ''}</button></div>`;
+  }
+  if (!L) {
+    let msg = '';
+    if (g.phase === 'runout') msg = '全員オールイン。場をめくる…';
+    else if (g.phase === 'show') msg = g.showStep === 0 ? '5枚目をめくる…' : '最後の1枚…';
+    else if (me.out) msg = '脱落しました。観戦中';
+    else if (me.folded) msg = 'このハンドは降りています';
+    else if (me.allIn) msg = 'オールイン中';
+    else msg = `${esc(g.players[g.turn]?.name ?? '')}の番`;
+    return `<div class="actions wait">${msg}</div>`;
+  }
+  const pot = g.pot;
+  const min = L.raiseMin;
+  const max = L.raiseMax;
+  if (raiseTo == null || raiseTo < min || raiseTo > max) raiseTo = Math.min(max, Math.max(min, g.currentBet + Math.round(pot * 0.6)));
+  const quick = [
+    ['最小', min],
+    ['ポット半分', g.currentBet + Math.round(pot / 2)],
+    ['ポット', g.currentBet + pot],
+    ['オールイン', max],
+  ] as const;
+  const callLabel = L.check ? 'チェック' : L.call >= me.chips ? `オールイン ${L.call}` : `コール ${L.call}`;
+  return `<div class="actions">
+    ${
+      raiseOpen && L.canRaise
+        ? `<div class="raise">
+            <div class="raise-top"><span class="dim">レイズ額（このラウンドの合計）</span><output class="num" id="raise-out">${raiseTo}</output></div>
+            <input type="range" id="raise" min="${min}" max="${max}" step="1" value="${raiseTo}" aria-label="レイズ額">
+            <div class="quick">${quick.map(([l, v]) => `<button class="btn small ghost" data-act="quick" data-v="${Math.min(max, Math.max(min, v))}">${l}</button>`).join('')}</div>
+            <div class="row"><button class="btn ghost" data-act="raise-cancel">戻る</button><button class="btn gold" data-act="raise-go">${raiseTo === max ? 'オールイン' : 'レイズ'} <span class="num">${raiseTo}</span></button></div>
+          </div>`
+        : `<div class="row three">
+            <button class="btn" data-act="fold">${L.check ? '降りる' : '降りる'}</button>
+            <button class="btn call" data-act="call">${callLabel}</button>
+            ${L.canRaise ? `<button class="btn gold" data-act="raise-open">${g.currentBet === 0 ? 'ベット' : 'レイズ'}</button>` : '<button class="btn" disabled>レイズ</button>'}
+          </div>`
+    }
+  </div>`;
+}
+
+function renderResultSheet(g: TableView): string {
+  if (g.phase !== 'end' || !g.result) return '';
+  const r = g.result;
+  const you = g.you ?? 0;
+  let head: string;
+  if (r.foldWin != null) head = `${r.foldWin === you ? 'あなた' : esc(g.players[r.foldWin].name)}が総取り。伏せ札はめくらない`;
+  else {
+    const winners = new Set(r.pots.flatMap((p) => p.winners));
+    if (winners.size === 0) head = '全員が全滅。ポットは消えた';
+    else head = `${[...winners].map((w) => (w === you ? 'あなた' : esc(g.players[w].name))).join('・')}の勝ち`;
+  }
+  const pots =
+    r.foldWin == null && r.pots.length > 1
+      ? `<ul class="pots">${r.pots
+          .map((p, k) => `<li><span>${k === 0 ? 'メイン' : `サイド${k}`}</span><span class="num">${p.amount}</span><span>${p.vanished ? '<em class="bad">消滅</em>' : p.winners.map((w) => esc(g.players[w].name)).join('・')}</span></li>`)
+          .join('')}</ul>`
+      : '';
+  const mine = r.delta[you];
+  const enter = prev?.game?.phase !== 'end' || prev.game.handNo !== g.handNo;
+  return `<div class="sheet ${enter ? 'enter' : ''}">
+    <div class="sheet-head">${head}</div>
+    ${r.F != null ? `<div class="dim small">場の合計 <b class="num">${r.F}</b>${r.vanished ? `　消えたチップ <b class="num bad">${r.vanished}</b>` : ''}</div>` : ''}
+    ${pots}
+    <div class="mine-delta ${mine > 0 ? 'good' : mine < 0 ? 'bad' : ''}">このハンドの収支 <b class="num">${mine > 0 ? '+' : ''}${mine}</b></div>
+  </div>`;
+}
+
+function renderOver(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const order = g.players.map((_, i) => i).sort((a, b) => g.players[b].chips - g.players[a].chips);
+  const head = g.draw ? '引き分け' : g.winner === you ? 'あなたの勝ち' : `${esc(g.players[g.winner ?? 0].name)}の勝ち`;
+  const start = g.tuning.startingChips * g.players.length;
+  return `<div class="over ${prev?.game?.phase !== 'over' ? 'enter' : ''}">
+    <div class="over-head ${g.winner === you ? 'win' : ''}">${head}</div>
+    <div class="dim">${g.draw ? '全員のチップが同時に尽きた' : `${g.handNo} ハンドで決着`}</div>
+    <ol class="ranking">${order.map((i) => `<li class="${i === g.winner ? 'top' : ''}"><span>${esc(g.players[i].name)}${i === you ? '（あなた）' : ''}</span><span class="num">${g.players[i].chips}</span></li>`).join('')}</ol>
+    <div class="stats">
+      <div><span class="dim">ポットごと消えた</span><b class="num">${g.stats.vanished}</b></div>
+      <div><span class="dim">酒代で消えた</span><b class="num">${g.stats.drinks}</b></div>
+      <div><span class="dim">卓から消えた割合</span><b class="num">${Math.round(((g.stats.vanished + g.stats.drinks) / start) * 100)}%</b></div>
+    </div>
+    <div class="row">
+      ${r.you === r.host ? `<button class="btn primary" data-act="rematch">${r.solo ? 'もう一度' : '待合室に戻る'}</button>` : '<span class="dim">部屋主の操作を待っています</span>'}
+      <button class="btn ghost" data-act="leave">タイトルへ</button>
+    </div>
+  </div>`;
+}
+
+function renderDebug(r: RoomView): string {
+  if (!r.solo) return '';
+  const box = (k: keyof typeof dbg, l: string) => `<label class="chk"><input type="checkbox" data-dbg="${k}" ${dbg[k] ? 'checked' : ''}> ${l}</label>`;
+  return `<details class="panel debug" data-k="debug"><summary>デバッグ</summary>
+    ${box('bust', '自分の全滅率を表示')}
+    ${box('peek', 'CPUの手札と聞いたヒントを見る')}
+    ${box('kinds', '客のヒントの種類を見る')}
+    <div class="row wrap">
+      <button class="btn small ghost" data-fx="flip">伏せ札のめくりを再生</button>
+      <button class="btn small ghost" data-fx="vanish">ポット消滅を再生</button>
+      <button class="btn small ghost" data-fx="fell">全滅の演出を再生</button>
+    </div>
+  </details>`;
+}
+
+function renderGame(r: RoomView): string {
+  const g = r.game!;
+  const log = g.log
+    .slice()
+    .reverse()
+    .map((l) => `<div class="${l.k ?? ''}">${esc(l.t)}</div>`)
+    .join('');
+  return `<div class="game phase-${g.phase}">
+    <header class="bar">
+      <button class="btn ghost small" data-act="leave" aria-label="退出">退出</button>
+      <div class="meta">
+        <span>ハンド <b class="num">${g.handNo}</b></span>
+        <span>アンティ <b class="num">${g.ante}</b></span>
+        <span class="dim">あと ${g.handsToIncrease} ハンドで <b class="num">${g.nextAnte}</b></span>
+      </div>
+      <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
+    </header>
+    ${r.solo ? '' : `<div class="roomcode dim small">合言葉 <b class="num">${esc(r.code)}</b></div>`}
+    <section class="seats n${g.players.length - 1}">${seatOrder(g).map((i) => renderSeat(r, i)).join('')}</section>
+    ${renderBoard(g)}
+    ${g.phase === 'over' ? renderOver(r) : renderResultSheet(g)}
+    ${renderMe(r)}
+    ${renderActions(r)}
+    ${renderTavern(r)}
+    <details class="panel log" data-k="log"><summary>記録</summary><div class="lines">${log}</div></details>
+    ${renderDebug(r)}
+  </div>`;
+}
+
+// ---------- 描画 ----------
+function render() {
+  const focus = document.activeElement as HTMLInputElement | null;
+  const focusId = focus?.id;
+  const sel = focus && 'selectionStart' in focus ? focus.selectionStart : null;
+  let html = '';
+  if (screen === 'title') html = renderTitle();
+  else if (!room) html = `<div class="loading">${status === 'open' ? '準備中…' : '酒場へ向かっています…'}<button class="btn ghost small" data-act="leave">やめる</button></div>`;
+  else if (room.stage === 'lobby') html = renderLobby(room);
+  else html = renderGame(room);
+  // 描き直しで開いていた折りたたみが閉じないようにする
+  app.querySelectorAll<HTMLDetailsElement>('details[data-k]').forEach((d) => (d.open ? openDetails.add(d.dataset.k!) : openDetails.delete(d.dataset.k!)));
+  app.innerHTML = html + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : '');
+  app.querySelectorAll<HTMLDetailsElement>('details[data-k]').forEach((d) => (d.open = openDetails.has(d.dataset.k!)));
+  if (focusId) {
+    const el = document.getElementById(focusId) as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      if (sel != null && el.setSelectionRange) el.setSelectionRange(sel, sel);
+    }
+  }
+  tickTimers();
+}
+
+/** 持ち時間バーと「次のハンドまで」の秒数だけを更新する */
+function tickTimers() {
+  const now = Date.now();
+  app.querySelectorAll<HTMLElement>('.timer').forEach((el) => {
+    const d = Number(el.dataset.deadline);
+    const total = Number(el.dataset.total);
+    const left = Math.max(0, d - now);
+    const bar = el.firstElementChild as HTMLElement;
+    bar.style.width = `${Math.min(100, (left / total) * 100)}%`;
+    el.classList.toggle('low', left < 8000);
+  });
+  app.querySelectorAll<HTMLElement>('.countdown').forEach((el) => {
+    const left = Math.max(0, Math.ceil((Number(el.dataset.until) - now) / 1000));
+    el.textContent = `(${left})`;
+  });
+}
+setInterval(tickTimers, 250);
+
+// ---------- 入力 ----------
+app.addEventListener('click', (ev) => {
+  const t = (ev.target as HTMLElement).closest<HTMLElement>('[data-act],[data-fx]');
+  if (!t || (t as HTMLButtonElement).disabled) return;
+  const fx = t.dataset.fx;
+  if (fx) return playFx(fx);
+  const act = t.dataset.act!;
+  const g = room?.game;
   switch (act) {
-    case 'home':
-      screen = 'title';
-      modal = null;
-      render();
-      break;
-    case 'help':
-      setModal(HELP_HTML);
-      break;
-    case 'close-modal':
-      setModal(null);
-      break;
-    case 'cpu': {
-      const inp = document.getElementById('pname') as HTMLInputElement | null;
-      if (inp) playerName = inp.value.slice(0, 10);
-      cpuCount = Number(el.dataset.n);
-      render();
-      break;
-    }
+    case 'solo':
+      return startSolo();
+    case 'create':
+      return void createOnline();
+    case 'join':
+      return void joinOnline((document.getElementById('code') as HTMLInputElement).value);
+    case 'reset-tuning':
+      tuning = { ...DEFAULT_TUNING, players: tuning.players, aggression: tuning.aggression };
+      save('tuning', tuning);
+      return render();
+    case 'leave':
+      return leave();
+    case 'add-cpu':
+      return conn?.send({ type: 'addCpu' });
+    case 'remove-cpu':
+      return conn?.send({ type: 'removeCpu' });
     case 'start':
-    case 'again':
-      startGame();
-      break;
-    case 'resume':
-      screen = table && table.s.phase === 'result' && table.s.result?.kind === 'battle' && viewedHand !== table.s.handNo ? 'battle' : 'table';
-      render();
-      break;
-    case 'lab':
-      screen = 'lab';
-      render();
-      break;
+      return conn?.send({ type: 'start' });
     case 'fold':
-    case 'check':
+      return conn?.send({ type: 'act', action: g?.legal?.check ? { type: 'fold' } : { type: 'fold' } });
     case 'call':
-    case 'allin':
-      humanAct(act);
-      break;
-    case 'raise-open': {
-      const l = table?.legal(0);
-      if (!l || l.raiseMin == null) break;
+      return conn?.send({ type: 'act', action: { type: 'call' } });
+    case 'raise-open':
       raiseOpen = true;
-      raiseTo = l.raiseMin;
-      render();
-      break;
-    }
+      return render();
     case 'raise-cancel':
       raiseOpen = false;
-      render();
-      break;
-    case 'preset':
-      raiseTo = Number(el.dataset.v);
-      render();
-      break;
-    case 'raise-go': {
-      const l = table?.legal(0);
-      if (l && raiseTo >= (l.raiseMax ?? Infinity)) humanAct('allin');
-      else humanAct('raise');
-      break;
-    }
-    case 'fast':
-      fast = !fast;
-      render();
-      break;
-    case 'mybuild':
-      myBuildModal();
-      break;
-    case 'watch':
-      screen = 'battle';
-      render();
-      break;
-    case 'back-table':
-      screen = 'table';
-      render();
-      break;
+      return render();
+    case 'quick':
+      raiseTo = Number(t.dataset.v);
+      return render();
+    case 'raise-go':
+      raiseOpen = false;
+      if (raiseTo != null) conn?.send({ type: 'act', action: { type: 'raise', to: raiseTo } });
+      return;
+    case 'drink':
+      return conn?.send({ type: 'drink', patron: Number(t.dataset.patron) });
     case 'next':
-      nextHand();
-      break;
-    case 'speed':
-      if (replay) replay.speed = Number(el.dataset.v);
-      app.querySelectorAll('[data-act="speed"]').forEach((b) => b.classList.toggle('on', b === el));
-      break;
-    case 'skip':
-      replay?.skip();
-      break;
-    case 'reset-tuning':
-      tuning = { ...DEFAULT_TUNING };
-      saveTuning();
-      render();
-      break;
-    case 'lab-n':
-      labCount = Number(el.dataset.n);
-      app.querySelectorAll('[data-act="lab-n"]').forEach((b) => b.classList.toggle('on', b === el));
-      break;
-    case 'lab-new':
-      labSeed = (Math.random() * 1e6) | 0;
-      runLabBattle();
-      break;
-    case 'lab-again':
-      runLabBattle();
-      break;
-    case 'lab-skip':
-      labReplay?.skip();
-      break;
-    case 'check-prob':
-      checkProb();
-      break;
-    case 'check-order':
-      el.textContent = '計算中…';
-      setTimeout(() => {
-        checkOrder();
-        el.textContent = '2人戦の序列チェック';
-      }, 20);
-      break;
+      return conn?.send({ type: 'next' });
+    case 'rematch':
+      return conn?.send({ type: 'rematch' });
   }
 });
 
 app.addEventListener('input', (ev) => {
   const el = ev.target as HTMLInputElement;
-  if (el.id === 'rslider') {
-    raiseTo = Number(el.value);
-    const out = app.querySelector('#rv');
-    if (out) out.textContent = fmt(raiseTo);
-    const go = app.querySelector('[data-act="raise-go"]');
-    const l = table?.legal(0);
-    if (go && l) go.textContent = raiseTo >= l.raiseMax! ? 'オールイン' : `${fmt(raiseTo)} にレイズ`;
+  if (el.id === 'name') {
+    myName = el.value;
+    save('profile', { name: myName });
     return;
   }
-  const key = el.dataset.key as keyof Tuning | undefined;
-  if (key) {
-    tuning = { ...tuning, [key]: Number(el.value) };
-    saveTuning();
-    const out = app.querySelector(`[data-out="${key}"]`);
-    if (out) out.textContent = sliderVal(key, tuning[key]);
+  if (el.id === 'raise') {
+    raiseTo = Number(el.value);
+    const out = document.getElementById('raise-out');
+    if (out) out.textContent = el.value;
+    const go = app.querySelector('[data-act="raise-go"]');
+    if (go && room?.game?.legal) go.innerHTML = `${raiseTo === room.game.legal.raiseMax ? 'オールイン' : 'レイズ'} <span class="num">${raiseTo}</span>`;
+    return;
+  }
+  const out = el.parentElement?.querySelector('output');
+  if (el.dataset.tune) {
+    const k = el.dataset.tune as keyof Tuning;
+    tuning = clampTuning({ ...tuning, [k]: Number(el.value) });
+    save('tuning', tuning);
+    if (out) out.textContent = TUNING_LABELS.find(([kk]) => kk === k)?.[2]?.(tuning[k]) ?? String(tuning[k]);
+  }
+  if (el.dataset.roomTune) {
+    const k = el.dataset.roomTune as keyof Tuning;
+    if (out) out.textContent = TUNING_LABELS.find(([kk]) => kk === k)?.[2]?.(Number(el.value)) ?? el.value;
   }
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && modal) setModal(null);
+app.addEventListener('change', (ev) => {
+  const el = ev.target as HTMLInputElement;
+  if (el.dataset.roomTune) {
+    const k = el.dataset.roomTune as keyof Tuning;
+    const next = { ...room!.tuning, [k]: Number(el.value) };
+    save('tuning', { ...tuning, ...next, players: tuning.players });
+    conn?.send({ type: 'tuning', tuning: next });
+  }
+  if (el.dataset.dbg) {
+    dbg = { ...dbg, [el.dataset.dbg]: el.checked };
+    save('debug', dbg);
+    render();
+  }
 });
 
-// ───────── 起動・状態の保持 ─────────
+app.addEventListener('keydown', (ev) => {
+  const el = ev.target as HTMLInputElement;
+  if (ev.key === 'Enter' && el.id === 'code') void joinOnline(el.value);
+});
 
-type Hot = { ready?: (f: (d: unknown) => void) => void; data?: unknown; snapshot?: (f: () => unknown) => void };
-const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
-
-function boot(d: Partial<Saved> | undefined) {
-  // 形式の違う保存データ（素体を各自に配っていた版）は読み込まない
-  if (d && d.table && typeof d.table.chassis === 'string' && Array.isArray(d.table.chassisDeck)) {
-    table = new Table(d.table);
-    screen = d.screen && d.screen !== 'lab' ? d.screen : 'table';
-    viewedHand = d.viewedHand ?? 0;
+// ---------- 演出の確認（デバッグ） ----------
+function playFx(fx: string) {
+  const g = room?.game;
+  if (!g) return;
+  if (fx === 'flip') {
+    if (!g.debug) return;
+    const steps = [4, 5, 6];
+    steps.forEach((n, k) =>
+      setTimeout(() => {
+        replayShown = n;
+        render();
+      }, k * 1100),
+    );
+    setTimeout(() => {
+      replayShown = null;
+      render();
+    }, steps.length * 1100 + 1400);
   }
-  if (d?.playerName) playerName = d.playerName;
-  if (d?.cpuCount) cpuCount = d.cpuCount;
-  hot?.snapshot?.((): Saved => ({ table: table?.s ?? null, screen, viewedHand, playerName, cpuCount }));
+  if (fx === 'vanish') {
+    const el = app.querySelector('.pot');
+    el?.classList.remove('vanish');
+    void (el as HTMLElement | null)?.offsetWidth;
+    el?.classList.add('vanish');
+  }
+  if (fx === 'fell') {
+    app.querySelectorAll('.seat, .me').forEach((el) => {
+      el.classList.remove('fell');
+      void (el as HTMLElement).offsetWidth;
+      el.classList.add('fell');
+    });
+    setTimeout(render, 1600);
+  }
+}
+
+// ---------- 起動と状態の保持 ----------
+interface Snapshot {
+  v: 2;
+  solo: RoomState | null;
+  dbg: typeof dbg;
+}
+
+function boot(saved?: Partial<Snapshot> | null) {
+  if (saved && saved.v === 2 && saved.solo && saved.solo.table) {
+    try {
+      dbg = saved.dbg ?? dbg;
+      attach(new LocalConnection(myName || 'あなた', tuning, saved.solo));
+    } catch {
+      screen = 'title';
+    }
+  }
   render();
 }
 
-if (hot?.ready) hot.ready((d) => boot(d as Partial<Saved> | undefined));
-else boot(hot?.data as Partial<Saved> | undefined);
+const hot = (window as unknown as { claude?: { hot?: { snapshot(f: () => unknown): void; ready?(f: (d: unknown) => void): void; data?: unknown } } }).claude?.hot;
+hot?.snapshot((): Snapshot => ({ v: 2, solo: conn instanceof LocalConnection ? conn.room.s : null, dbg }));
+if (hot?.ready) hot.ready((d) => boot(d as Partial<Snapshot>));
+else boot((hot?.data as Partial<Snapshot>) ?? null);

@@ -1,19 +1,24 @@
 {
-  "name": "scrap-dealers",
+  "name": "dungeon-tavern",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "ロボット組み立てポーカー — 手札2枚と場の共有カードでロボットを組み、ATB戦闘でポットを奪い合う2〜5人のポーカー型ゲーム",
+  "description": "ダンジョン酒場 — 数字カードだけで遊ぶ、場の合計を越えるポーカー（2〜4人・オンライン/CPU対戦）",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:solo": "vite build --mode solo",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "cf:dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }

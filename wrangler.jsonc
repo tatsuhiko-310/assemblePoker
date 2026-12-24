@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dungeon-tavern",
+  "main": "src/server/worker.ts",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "TAVERN_ROOM", "class_name": "TavernRoom" }]
+  },
+  // 無料プランでは SQLite バックエンドのみ
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TavernRoom"] }]
+}

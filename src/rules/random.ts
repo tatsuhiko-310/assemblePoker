@@ -1,5 +1,4 @@
-// 決定論的な擬似乱数（mulberry32）。rules/ は乱数を「生成」せず、
-// シードから導出したこの乱数列を引数で受け取る（§15-1）。
+// 決定論的な擬似乱数（mulberry32）。状態は数値1つなので JSON に保存して復元できる。
 export type RandomFn = () => number;
 
 export interface Rng {

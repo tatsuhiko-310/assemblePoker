@@ -1,76 +1,74 @@
-// CPU：自分の手札2枚と公開情報だけを見て判断する
-import { type Card, POOL } from '../rules/cards';
-import { bestRating } from '../rules/build';
+// CPU。自分の手札・公開済みの場・聞いたヒントだけを使い、場の分布を厳密に計算して判断する。
+import { sum } from '../rules/cards';
+import type { Hint } from '../rules/hints';
 import type { RandomFn } from '../rules/random';
-import type { Action, Table } from './table';
+import { boardTotalDist, bustRate, equity, opponentHandDist } from './odds';
+import type { Action } from './table';
+import type { TableView } from './view';
 
-/** 公開済みの場のカード */
-export function visibleBoard(t: Table): Card[] {
-  const n = t.s.street === 0 ? 0 : t.s.street + 2;
-  return t.s.phase === 'bet' ? t.s.board.slice(0, n) : t.s.board;
+/** CPU が聞いたヒントは台詞から中身を読み取る（客の口調で種類が分かる） */
+export function parseHint(line: string): Hint | null {
+  let m = line.match(/^奥にいるのは (\d+) だ/);
+  if (m) return { kind: 'exact', value: Number(m[1]), line };
+  m = line.match(/^(\d+) だよ/);
+  if (m) return { kind: 'liar', value: Number(m[1]), line };
+  m = line.match(/^合わせて (\d+) から (\d+)/);
+  if (m) return { kind: 'band', lo: Number(m[1]), hi: Number(m[2]), line };
+  if (line.startsWith('荒れてる')) return { kind: 'rough', high: true, line };
+  if (line.startsWith('大したこと')) return { kind: 'rough', high: false, line };
+  return null;
 }
 
-/** 見えていないカードを配り直して、自分の機体の評価値が最上位になる割合を見積もる */
-export function estimateEquity(t: Table, seat: number, rand: RandomFn, samples = 120): number {
-  const s = t.s;
-  const ch = t.chassisOf(seat);
-  const me = s.seats[seat].hole;
-  const board = visibleBoard(t);
-  const known = new Set([...me, ...board].map((c) => c.id));
-  const rest = POOL.filter((c) => !known.has(c.id));
-  const oppSeats = s.seats.map((_, i) => i).filter((i) => i !== seat && t.inHand(i));
-  const opps = oppSeats.length;
-  const need = 5 - board.length;
-  let score = 0;
-  for (let k = 0; k < samples; k++) {
-    const deck = [...rest];
-    const take = need + opps * 2;
-    for (let i = 0; i < take; i++) {
-      const j = i + Math.floor(rand() * (deck.length - i));
-      [deck[i], deck[j]] = [deck[j], deck[i]];
-    }
-    const full = [...board, ...deck.slice(0, need)];
-    const mine = bestRating([...me, ...full], ch, s.tuning);
-    let best = 0;
-    let ties = 0;
-    for (let o = 0; o < opps; o++) {
-      const r = bestRating([deck[need + o * 2], deck[need + o * 2 + 1], ...full], t.chassisOf(oppSeats[o]), s.tuning);
-      if (r > best) best = r;
-      if (Math.abs(r - mine) < 1e-9) ties++;
-    }
-    if (mine > best + 1e-9) score += 1;
-    else if (Math.abs(mine - best) < 1e-9) score += 1 / (ties + 1);
-  }
-  return score / samples;
+export interface BotThought {
+  bust: number;
+  equity: number;
 }
 
-export function decide(t: Table, seat: number, rand: RandomFn): Action {
-  const s = t.s;
-  const l = t.legal(seat)!;
-  const p = s.seats[seat];
-  const players = s.seats.filter((_, i) => t.inHand(i)).length;
-  const eq = estimateEquity(t, seat, rand);
-  const pot = t.pot();
-  const toCall = l.call ?? 0;
-  const potOdds = toCall / (pot + toCall || 1);
-  const fair = 1 / players;
-  const bb = s.tuning.bb;
-  const noise = (rand() - 0.5) * 0.12;
-  const strength = eq + noise;
-  const short = p.chips <= bb * 6;
+export function think(v: TableView, seat: number): BotThought {
+  const me = v.players[seat];
+  const H = sum(me.hand ?? []);
+  const hint = v.myHint ? parseHint(v.myHint.line) : null;
+  const shown = v.board.filter((c): c is number => c != null);
+  const dist = boardTotalDist(shown, hint, v.tuning.liarRate);
+  const opponents = v.players.filter((p, i) => i !== seat && !p.out && !p.folded).length;
+  return { bust: bustRate(H, dist), equity: equity(H, dist, opponentHandDist(me.hand ?? []), Math.max(1, opponents)) };
+}
 
-  // 強い：レイズ（短いスタックはオールイン）
-  if (strength > Math.min(0.85, fair * 1.7) && (l.raiseMin != null || short)) {
-    if (short || l.raiseMin == null) return { type: 'allin' };
-    const target = Math.round((s.currentBet + pot * (0.5 + rand() * 0.5)) / 100) * 100;
-    const to = Math.max(l.raiseMin, Math.min(l.raiseMax!, target));
-    return to >= l.raiseMax! ? { type: 'allin' } : { type: 'raise', to };
+/** 酒を頼むか。頼むなら客の番号 */
+export function botDrink(v: TableView, seat: number, rand: RandomFn): number | null {
+  const me = v.players[seat];
+  if (v.phase !== 'bet' || me.drank !== null || me.folded || me.allIn || me.out) return null;
+  if (me.chips <= v.drinkPrice * 5) return null;
+  const { bust } = think(v, seat);
+  // 生死が読めないときだけ、強気なほど頼みやすい
+  if (bust < 0.12 || bust > 0.88) return null;
+  const a = v.tuning.aggression / 100;
+  if (rand() > 0.1 + 0.2 * a) return null;
+  return Math.floor(rand() * v.patrons.length);
+}
+
+export function botAct(v: TableView, seat: number, rand: RandomFn): Action {
+  const L = v.legal;
+  if (!L) return { type: 'fold' };
+  const me = v.players[seat];
+  const a = v.tuning.aggression / 100;
+  const { bust, equity: eq } = think(v, seat);
+  const pot = v.pot;
+  const toCall = L.call;
+  const bluff = rand() < a * 0.18 * (1 - bust);
+  const sizeTo = (frac: number) => {
+    const want = v.currentBet + Math.max(v.minRaise, Math.round(pot * frac));
+    return Math.min(L.raiseMax, Math.max(L.raiseMin, want));
+  };
+  const strong = 0.62 - 0.15 * a;
+  if (toCall === 0) {
+    if (L.canRaise && (eq > strong || bluff)) return { type: 'raise', to: sizeTo(0.4 + 0.5 * a + (eq > 0.85 ? 0.4 : 0)) };
+    return { type: 'check' };
   }
-  // ときどきブラフ
-  if (l.check && l.raiseMin != null && rand() < 0.08) return { type: 'raise', to: l.raiseMin };
-  if (l.check) return { type: 'check' };
-  // コールの判断：ポットオッズ＋少しの余裕
-  if (strength > potOdds + 0.04 || (toCall <= bb && strength > fair * 0.6)) return { type: 'call' };
-  if (short && strength > fair * 0.9) return { type: 'allin' };
-  return { type: 'fold' };
+  const odds = toCall / (pot + toCall);
+  // 払う額が持ち分に対して大きいほど慎重に
+  const commit = toCall / Math.max(1, me.chips + me.bet);
+  if (eq < odds * (0.9 + commit * 0.6 - a * 0.2) && !bluff) return { type: 'fold' };
+  if (L.canRaise && eq > strong + 0.12 && rand() < 0.5 + 0.4 * a) return { type: 'raise', to: sizeTo(0.6 + 0.5 * a) };
+  return { type: 'call' };
 }
