@@ -1,9 +1,12 @@
-// 3D の卓。着席した目線で卓を見下ろし、視線を上げると奥のカウンターに酒場の客が座っている。
+// 3D の酒場。着席した目線で卓を見下ろし、視線を上げると奥のカウンターに客が座っている。
+// 店内の配置は見取り図どおり：自分たちの丸卓の正面奥（東）に南北に延びるカウンターと丸椅子4つ、
+// その奥に酒棚とランタン、左手（北）にもう一つの丸卓とレンガ壁、右手（南）に手すりと階段、背後に樽。
+// 人物だけがドット絵の板ポリで、ほかはすべて 3D。
 // 数字や操作は HUD（HTML）に任せ、ここは見た目と演出だけを受け持つ。
 import * as THREE from 'three';
 import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
-import { BACK_H, BACK_W, CHAR_H, CHAR_W, COUNTER_H, COUNTER_W, paintBackdrop, paintChar, paintCounter, type CharLook } from './pixelart';
+import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
 
 const TABLE_Y = 0.76;
 const RX = 1.55;
@@ -14,10 +17,15 @@ const CHIP_R = 0.03;
 const CHIP_H = 0.0075;
 /** 卓を見るときと、カウンターを見るときのカメラの注視点 */
 const LOOK_TABLE = new THREE.Vector3(0, 0.66, -0.1);
-const LOOK_COUNTER = new THREE.Vector3(0, 1.32, -3.7);
+const LOOK_COUNTER = new THREE.Vector3(-0.7, 1.35, -4.2);
 const CAM_POS = new THREE.Vector3(0, 1.36, 1.52);
-const PATRON_X = [-1.6, -0.54, 0.54, 1.6];
-const PATRON_Z = -3.72;
+const PATRON_X = [-2.3, -1.25, -0.2, 0.85];
+const PATRON_Z = -4.05;
+/** カウンター：z は客側の前板、x は北端〜南端 */
+const COUNTER_Z = -4.55;
+const COUNTER_X0 = -4.6;
+const COUNTER_X1 = 1.75;
+const STOOL_SEAT = 0.6;
 
 // ---------- 小道具：テクスチャ ----------
 type Painter = (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
@@ -306,6 +314,112 @@ function std(color: number, rough = 0.8) {
   return new THREE.MeshStandardMaterial({ color, roughness: rough });
 }
 
+// ---------- 家具（3D） ----------
+function makeMug(x: number, y: number, z: number): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.036, 0.1, 12), std(0x8a5a2e, 0.7));
+  body.position.y = 0.05;
+  const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.041, 0.018, 12), std(0xf3ead2, 0.9));
+  foam.position.y = 0.1;
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.008, 6, 12, Math.PI), std(0x8a5a2e, 0.7));
+  handle.rotation.z = -Math.PI / 2;
+  handle.position.set(0.04, 0.05, 0);
+  g.add(body, foam, handle);
+  g.position.set(x, y, z);
+  g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+  return g;
+}
+
+function makeBottle(x: number, y: number, z: number, color: number, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.88 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.18, 10), mat);
+  body.position.y = 0.09;
+  const shoulder = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.05, 10), mat);
+  shoulder.position.y = 0.205;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.07, 6), mat);
+  neck.position.y = 0.26;
+  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.06, 10, 1, true), std(0xe8dcb8, 0.9));
+  label.position.y = 0.09;
+  g.add(body, shoulder, neck, label);
+  g.position.set(x, y, z);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function makeStool(seatY: number): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std(0x5a361c, 0.7);
+  const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 20), wood);
+  seat.position.y = seatY;
+  seat.castShadow = true;
+  g.add(seat);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, seatY, 6), std(0x3e2412, 0.8));
+    leg.position.set(Math.cos(a) * 0.13, seatY / 2, Math.sin(a) * 0.13);
+    leg.rotation.set(Math.sin(a) * 0.08, 0, -Math.cos(a) * 0.08);
+    g.add(leg);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 6, 20), std(0x3e2412, 0.8));
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = seatY * 0.4;
+  g.add(ring);
+  return g;
+}
+
+function makeChair(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std(0x4a2c16, 0.75);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.42), wood);
+  seat.position.y = 0.46;
+  const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.04), wood);
+  backrest.position.set(0, 0.7, -0.19);
+  g.add(seat, backrest);
+  for (const [x, z] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.46, 0.04), wood);
+    leg.position.set(x, 0.23, z);
+    g.add(leg);
+  }
+  g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+  return g;
+}
+
+function makeBarrel(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.LatheGeometry(
+      Array.from({ length: 9 }, (_, i) => new THREE.Vector2(0.27 + Math.sin((i / 8) * Math.PI) * 0.06, (i / 8) * 0.85)),
+      20,
+    ),
+    new THREE.MeshStandardMaterial({
+      map: canvasTex(256, 128, (c, w, h) => {
+        for (let i = 0; i < 16; i++) {
+          c.fillStyle = ['#6b4325', '#5e3a20', '#73492a'][i % 3];
+          c.fillRect((i * w) / 16, 0, w / 16, h);
+          c.fillStyle = '#2a1a0e';
+          c.fillRect((i * w) / 16, 0, 2, h);
+        }
+        noise(c, w, h, 0.06, 3000);
+      }),
+      roughness: 0.8,
+    }),
+  );
+  body.castShadow = true;
+  g.add(body);
+  for (const y of [0.12, 0.73]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.012, 6, 24), new THREE.MeshStandardMaterial({ color: 0x3a3632, metalness: 0.6, roughness: 0.5 }));
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = y;
+    g.add(hoop);
+  }
+  const lid = new THREE.Mesh(new THREE.CircleGeometry(0.28, 20), std(0x4a2c16, 0.8));
+  lid.rotation.x = -Math.PI / 2;
+  lid.position.y = 0.851;
+  g.add(lid);
+  return g;
+}
+
 // ---------- 板ポリのドット絵 ----------
 function pixelTex(w: number, h: number, paint: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -345,10 +459,10 @@ class CharSprite {
 
 /** 客の見た目（名前で決める。名前は中身を示さない） */
 const PATRON_LOOKS: Record<string, CharLook> = {
-  赤ら顔の男: { skin: '#e0a080', body: '#7a4a26', girth: 18, hair: '#3a2516', hairStyle: 'bald', cheeks: true, item: 'mug', belt: '#3a2414', beard: null },
-  隅の女: { skin: '#e8c8a8', body: '#3e2c50', girth: 12, hat: 'hood', hatColor: '#2e2140', eyes: 'shadow', item: 'mug', pants: '#2a2030' },
-  痩せた吟遊詩人: { skin: '#ecd0ae', body: '#3e6a3a', girth: 11, hat: 'bard', hatColor: '#9a2d2a', hair: '#a8743a', hairStyle: 'long', item: 'lute', pants: '#5a3a2a' },
-  樽のそばの老人: { skin: '#d8b496', body: '#6a645e', girth: 14, hair: '#ece8e0', hairStyle: 'bald', beard: '#f0ece4', eyes: 'narrow', item: 'mug', pants: '#4a4440' },
+  赤ら顔の男: { skin: '#e0a080', body: '#7a4a26', girth: 18, hair: '#3a2516', hairStyle: 'bald', cheeks: true, item: 'mug', belt: '#3a2414', beard: null, seat: 'legs' },
+  隅の女: { skin: '#e8c8a8', body: '#3e2c50', girth: 12, hat: 'hood', hatColor: '#2e2140', eyes: 'shadow', item: 'mug', pants: '#2a2030', seat: 'legs' },
+  痩せた吟遊詩人: { skin: '#ecd0ae', body: '#3e6a3a', girth: 11, hat: 'bard', hatColor: '#9a2d2a', hair: '#a8743a', hairStyle: 'long', item: 'lute', pants: '#5a3a2a', seat: 'legs' },
+  樽のそばの老人: { skin: '#d8b496', body: '#6a645e', girth: 14, hair: '#ece8e0', hairStyle: 'bald', beard: '#f0ece4', eyes: 'narrow', item: 'mug', pants: '#4a4440', seat: 'legs' },
 };
 /** プレイヤーの見た目（CPU は名前で、人間は席順で） */
 const PLAYER_LOOKS: Record<string, CharLook> = {
@@ -391,7 +505,7 @@ export class TavernScene {
   private ro: ResizeObserver;
   private clock = new THREE.Clock();
   private spot!: THREE.SpotLight;
-  private backdrop!: { tex: THREE.CanvasTexture; ctx: CanvasRenderingContext2D; next: number };
+  private lanterns: { light: THREE.PointLight; glass: THREE.MeshStandardMaterial; base: number; phase: number }[] = [];
   private patronSprites: CharSprite[] = [];
   private playerSprites: (CharSprite | null)[] = [];
   private blinkAt: number[] = [];
@@ -430,7 +544,7 @@ export class TavernScene {
     root.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'stage-canvas';
     this.scene.background = new THREE.Color(0x0b0806);
-    this.scene.fog = new THREE.Fog(0x0b0806, 5, 12);
+    this.scene.fog = new THREE.Fog(0x0b0806, 6, 15);
     this.buildRoom();
     this.buildTable();
     this.buildCounter();
@@ -493,8 +607,8 @@ export class TavernScene {
   // ---------- 部屋と家具 ----------
   private buildRoom() {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0x8a6a50, 0x120c08, 0.6));
-    s.add(new THREE.AmbientLight(0x3a2a20, 0.6));
+    s.add(new THREE.HemisphereLight(0x8a6a50, 0x120c08, 0.55));
+    s.add(new THREE.AmbientLight(0x3a2a20, 0.5));
     const spot = new THREE.SpotLight(0xffe2b0, 26, 7, 0.78, 0.55, 1.4);
     spot.position.set(0.15, 3.1, 0.25);
     spot.target.position.set(0, TABLE_Y, -0.1);
@@ -503,109 +617,335 @@ export class TavernScene {
     spot.shadow.bias = -0.0004;
     s.add(spot, spot.target);
     this.spot = spot;
-    // 床（ドット絵の板張り）
-    const floorTex = pixelTex(64, 64, (c) => {
-      for (let i = 0; i < 8; i++) {
-        c.fillStyle = ['#2a1b12', '#31200f', '#261810', '#2e1d13'][i % 4];
-        c.fillRect(0, i * 8, 64, 8);
-        c.fillStyle = '#160d08';
-        c.fillRect(0, i * 8, 64, 1);
-        c.fillRect((i * 23) % 64, i * 8, 1, 8);
+
+    // 床：南北に走る板張り（見取り図の縦の板目）
+    const floorTex = canvasTex(512, 512, (c, w, h) => {
+      const n = 8;
+      for (let i = 0; i < n; i++) {
+        c.fillStyle = ['#4a2e1a', '#55341d', '#432a18', '#4f321c'][i % 4];
+        c.fillRect((i * w) / n, 0, w / n, h);
+        c.fillStyle = '#1c110a';
+        c.fillRect((i * w) / n, 0, 3, h);
+        c.fillRect((i * w) / n, ((i * 197) % h), w / n, 3);
+        for (let k = 0; k < 14; k++) {
+          c.fillStyle = 'rgba(30,16,8,0.35)';
+          c.fillRect((i * w) / n + 8 + ((k * 37) % (w / n - 14)), (k * 89 + i * 51) % h, 2, 30 + ((k * 13) % 40));
+        }
       }
-    });
-    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
-    floorTex.repeat.set(10, 10);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), new THREE.MeshLambertMaterial({ map: floorTex }));
+      noise(c, w, h, 0.06, 20000);
+    }, [3, 3]);
+    // 板は x 方向（南北）に走らせたいので回す
+    floorTex.rotation = Math.PI / 2;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }));
     floor.rotation.x = -Math.PI / 2;
+    floor.position.set(-0.8, 0, -1.5);
     floor.receiveShadow = true;
     s.add(floor);
-    // 奥の壁（ドット絵の一枚絵）
-    const canvas = document.createElement('canvas');
-    canvas.width = BACK_W;
-    canvas.height = BACK_H;
-    const ctx = canvas.getContext('2d')!;
-    ctx.imageSmoothingEnabled = false;
-    paintBackdrop(ctx);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
-    this.backdrop = { tex, ctx, next: 0 };
-    const bh = 12;
-    const back = new THREE.Mesh(new THREE.PlaneGeometry((bh * BACK_W) / BACK_H, bh), new THREE.MeshBasicMaterial({ map: tex, fog: false, color: 0xd8d0c8 }));
-    back.position.set(0, bh / 2 - 1.55, -5.6);
-    s.add(back);
+
+    const brick = canvasTex(256, 256, (c, w, h) => {
+      c.fillStyle = '#2a1a14';
+      c.fillRect(0, 0, w, h);
+      const bh = 32;
+      for (let row = 0; row < h / bh; row++) {
+        const off = row % 2 ? 32 : 0;
+        for (let x = -off; x < w; x += 64) {
+          c.fillStyle = ['#6a3a2a', '#5e3426', '#734232', '#583024', '#66402e'][(row * 3 + x / 64 + 5) % 5 | 0];
+          c.fillRect(x + 3, row * bh + 3, 58, bh - 6);
+        }
+      }
+      noise(c, w, h, 0.1, 12000);
+    }, [6, 2]);
+    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0x9a8a80 });
+    const plank = canvasTex(256, 256, (c, w, h) => {
+      for (let i = 0; i < 8; i++) {
+        c.fillStyle = ['#3a2416', '#331f13', '#3f2818'][i % 3];
+        c.fillRect(0, (i * h) / 8, w, h / 8);
+        c.fillStyle = '#160d07';
+        c.fillRect(0, (i * h) / 8, w, 2);
+      }
+      noise(c, w, h, 0.07, 9000);
+    }, [4, 2]);
+    const plankMat = new THREE.MeshStandardMaterial({ map: plank, roughness: 0.9 });
+    const wall = (w: number, h: number, mat: THREE.Material, x: number, z: number, ry: number) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      m.position.set(x, h / 2, z);
+      m.rotation.y = ry;
+      m.receiveShadow = true;
+      s.add(m);
+      return m;
+    };
+    // 奥（東）：レンガの壁。北（左）：レンガの壁。背後（西）と南：板壁
+    wall(11, 3.6, brickMat, -1.2, -7.2, 0);
+    wall(10.4, 3.6, brickMat, -5.6, -2.0, Math.PI / 2);
+    wall(11, 3.6, plankMat, -1.2, 3.2, Math.PI);
+    wall(10.4, 3.6, plankMat, 4.2, -2.0, -Math.PI / 2);
+    // 天井と梁
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x140c07, 1));
+    ceil.rotation.x = Math.PI / 2;
+    ceil.position.set(-0.7, 3.6, -2.0);
+    s.add(ceil);
+    for (let x = -5; x <= 3.6; x += 1.4) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x2a1a0e, 0.8));
+      beam.position.set(x, 3.45, -2.0);
+      s.add(beam);
+    }
+    // 北の壁の看板
+    const signFace = new THREE.MeshStandardMaterial({
+      map: canvasTex(512, 160, (c, w, h) => {
+        c.fillStyle = '#5a1a14';
+        c.fillRect(0, 0, w, h);
+        c.strokeStyle = '#c8963c';
+        c.lineWidth = 8;
+        c.strokeRect(8, 8, w - 16, h - 16);
+        c.fillStyle = '#f0c878';
+        c.font = 'bold 84px "Shippori Mincho B1", serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('ダンジョン酒場', w / 2, h / 2 + 4);
+      }),
+      emissive: 0x2a0a04,
+      roughness: 0.6,
+    });
+    const signWood = std(0x3a2414);
+    // 北の壁（x=-5.6）に掛け、+x の面に文字
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 1.6), [signFace, signWood, signWood, signWood, signWood, signWood]);
+    sign.position.set(-5.55, 2.5, -1.0);
+    s.add(sign);
+
+    // 北側：もう一つの丸卓（空いている）と椅子
+    const other = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.07, 40), std(0x5a3820, 0.7));
+    top.position.y = 0.74;
+    top.castShadow = top.receiveShadow = true;
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.3, 0.72, 16), std(0x2a1a0e));
+    ped.position.y = 0.36;
+    other.add(top, ped, makeMug(0.25, 0.775, 0.1), makeMug(-0.2, 0.775, -0.25));
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.02, 20), std(0xd8d0c0, 0.5));
+    plate.position.set(-0.1, 0.785, 0.2);
+    other.add(plate);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + 0.5;
+      const ch = makeChair();
+      ch.position.set(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95);
+      ch.rotation.y = -a - Math.PI / 2;
+      other.add(ch);
+    }
+    other.position.set(-3.6, 0, -0.9);
+    s.add(other);
+
+    // 背後〜南：樽
+    for (const [x, z, r] of [[3.2, 1.9, 0], [3.75, 1.4, 0.6], [3.4, 2.5, 1.2], [-4.9, 2.4, 0.3]] as const) {
+      const b = makeBarrel();
+      b.position.set(x, 0, z);
+      b.rotation.y = r;
+      s.add(b);
+    }
+    // 南：手すりと下り階段
+    const railMat = std(0x3a2414, 0.7);
+    const rx = 2.7;
+    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 4.8), railMat);
+    railTop.position.set(rx, 0.95, -4.2);
+    s.add(railTop);
+    for (let z = -1.8; z >= -6.6; z -= 0.35) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.95, 0.05), railMat);
+      post.position.set(rx, 0.475, z);
+      s.add(post);
+    }
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 4.8), new THREE.MeshBasicMaterial({ color: 0x050302 }));
+    hole.rotation.x = -Math.PI / 2;
+    hole.position.set(rx + 0.75, 0.003, -4.2);
+    s.add(hole);
+    for (let i = 0; i < 9; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.4), std(0x4a2e1a, 0.85));
+      step.position.set(rx + 0.75, -0.18 * i - 0.02, -2.1 - i * 0.4);
+      s.add(step);
+    }
   }
 
   private buildTable() {
     const s = this.scene;
     const felt = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 0.04, 64),
+      new THREE.CylinderGeometry(1, 1, 0.07, 64),
       new THREE.MeshStandardMaterial({
-        map: canvasTex(512, 512, (ctx, w, h) => {
-          const g = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w / 2);
-          g.addColorStop(0, '#1a5558');
-          g.addColorStop(1, '#0f3236');
+        // 木の天板：板を並べ、年輪と継ぎ目、使い込んだ艶むら
+        map: canvasTex(1024, 1024, (ctx, w, h) => {
+          const n = 9;
+          for (let i = 0; i < n; i++) {
+            const x0 = (i * w) / n;
+            ctx.fillStyle = ['#7a4a26', '#6e4222', '#83522b', '#73461f', '#7d4c27'][i % 5];
+            ctx.fillRect(x0, 0, w / n, h);
+            for (let k = 0; k < 26; k++) {
+              ctx.strokeStyle = `rgba(${45 + (k % 3) * 12},22,8,${0.12 + (k % 4) * 0.05})`;
+              ctx.lineWidth = 1 + (k % 3);
+              ctx.beginPath();
+              const xx = x0 + 6 + ((k * 41 + i * 17) % (w / n - 12));
+              ctx.moveTo(xx, 0);
+              ctx.bezierCurveTo(xx + 8, h * 0.3, xx - 8, h * 0.6, xx + 4, h);
+              ctx.stroke();
+            }
+            ctx.fillStyle = '#2a1508';
+            ctx.fillRect(x0, 0, 4, h);
+            // 節
+            ctx.fillStyle = 'rgba(40,18,6,0.3)';
+            ctx.beginPath();
+            ctx.ellipse(x0 + w / n / 2, ((i * 331) % h), 5, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          const g = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, w / 2);
+          g.addColorStop(0, 'rgba(255,220,170,0.10)');
+          g.addColorStop(1, 'rgba(0,0,0,0.35)');
           ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
-          noise(ctx, w, h, 0.08, 40000);
-          ctx.strokeStyle = 'rgba(227,169,75,0.18)';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.ellipse(w / 2, h / 2, w * 0.36, h * 0.36, 0, 0, Math.PI * 2);
-          ctx.stroke();
+          noise(ctx, w, h, 0.06, 40000);
         }),
-        roughness: 0.95,
+        roughness: 0.55,
       }),
     );
     felt.scale.set(RX, 1, RZ);
-    felt.position.y = TABLE_Y - 0.02;
+    felt.position.y = TABLE_Y - 0.035;
     felt.receiveShadow = true;
     felt.castShadow = true;
     s.add(felt);
-    const rail = new THREE.Mesh(new THREE.TorusGeometry(1, 0.075, 16, 80), new THREE.MeshStandardMaterial({ color: 0x15171d, roughness: 0.45, metalness: 0.1 }));
-    rail.rotation.x = Math.PI / 2;
-    rail.scale.set(RX + 0.04, RZ + 0.04, 1.3);
-    rail.position.y = TABLE_Y + 0.01;
-    rail.castShadow = true;
-    rail.receiveShadow = true;
-    s.add(rail);
-    const apron = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.96, 0.14, 64, 1, true), std(0x2a1a10, 0.6));
-    apron.scale.set(RX + 0.06, 1, RZ + 0.06);
+    const apron = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.96, 0.14, 64, 1, true), std(0x3a2212, 0.6));
+    apron.scale.set(RX - 0.03, 1, RZ - 0.03);
     apron.position.y = TABLE_Y - 0.1;
     s.add(apron);
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.38, TABLE_Y - 0.15, 20), std(0x24160d, 0.6));
     leg.position.y = (TABLE_Y - 0.15) / 2;
     s.add(leg);
-    // カップホルダー
-    for (const a of [0.55, 2.6, 3.7, 5.7]) {
-      const cup = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.01, 8, 20), new THREE.MeshStandardMaterial({ color: 0xb08a50, metalness: 0.8, roughness: 0.3 }));
-      cup.rotation.x = Math.PI / 2;
-      cup.position.set(Math.cos(a) * (RX + 0.04), TABLE_Y + 0.07, -Math.sin(a) * (RZ + 0.04));
-      s.add(cup);
-    }
   }
 
   private buildCounter() {
     const s = this.scene;
-    const cw = 7.2;
-    const counter = new THREE.Mesh(
-      new THREE.PlaneGeometry(cw, (cw * COUNTER_H) / COUNTER_W),
-      new THREE.MeshBasicMaterial({ map: pixelTex(COUNTER_W, COUNTER_H, paintCounter), color: 0xd0c4b8 }),
-    );
-    counter.position.set(0, ((cw * COUNTER_H) / COUNTER_W) / 2, -4.7);
-    s.add(counter);
+    const len = COUNTER_X1 - COUNTER_X0;
+    const cx = (COUNTER_X0 + COUNTER_X1) / 2;
+    const woodTex = canvasTex(512, 128, (c, w, h) => {
+      c.fillStyle = '#6a4024';
+      c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 60; i++) {
+        c.strokeStyle = `rgba(${40 + (i % 3) * 10},20,8,0.25)`;
+        c.lineWidth = 1 + (i % 3);
+        c.beginPath();
+        const y = (i * 37) % h;
+        c.moveTo(0, y);
+        c.bezierCurveTo(w * 0.3, y + 6, w * 0.6, y - 6, w, y + 3);
+        c.stroke();
+      }
+      noise(c, w, h, 0.06, 8000);
+    }, [3, 1]);
+    const panelTex = canvasTex(256, 128, (c, w, h) => {
+      c.fillStyle = '#3a2214';
+      c.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 64) {
+        c.fillStyle = '#4a2c18';
+        c.fillRect(x + 8, 12, 48, h - 24);
+        c.fillStyle = '#5a3820';
+        c.fillRect(x + 8, 12, 48, 4);
+        c.fillStyle = '#1e1009';
+        c.fillRect(x, 0, 3, h);
+      }
+      noise(c, w, h, 0.07, 5000);
+    }, [len / 1.3, 1]);
+    // 前板と天板
+    const front = new THREE.Mesh(new THREE.BoxGeometry(len, 1.02, 0.08), new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.8 }));
+    front.position.set(cx, 0.51, COUNTER_Z);
+    front.receiveShadow = true;
+    s.add(front);
+    const topM = new THREE.Mesh(new THREE.BoxGeometry(len + 0.1, 0.07, 0.75), new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.45 }));
+    topM.position.set(cx, 1.06, COUNTER_Z - 0.3);
+    topM.castShadow = topM.receiveShadow = true;
+    s.add(topM);
+    // 南端は L 字に折れて閉じる
+    const end = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.02, 0.75), new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.8 }));
+    end.position.set(COUNTER_X1, 0.51, COUNTER_Z - 0.35);
+    s.add(end);
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 8), new THREE.MeshStandardMaterial({ color: 0xb08a50, metalness: 0.8, roughness: 0.3 }));
+    rail.rotation.z = Math.PI / 2;
+    rail.position.set(cx, 0.2, COUNTER_Z + 0.12);
+    s.add(rail);
+    // カウンターの上：ジョッキ、瓶、帳簿
+    for (const [x, kind] of [[-3.9, 'mug'], [-3.1, 'bottle'], [-2.35, 'mug'], [-1.3, 'mug'], [-0.6, 'bottle'], [-0.2, 'mug'], [0.85, 'mug'], [1.3, 'book']] as const) {
+      if (kind === 'mug') s.add(makeMug(x + 0.12, 1.095, COUNTER_Z - 0.18));
+      else if (kind === 'bottle') s.add(makeBottle(x, 1.095, COUNTER_Z - 0.45, 0x2f6a3a));
+      else {
+        const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.22), std(0x5a1a14));
+        book.position.set(x, 1.12, COUNTER_Z - 0.4);
+        book.rotation.y = 0.3;
+        s.add(book);
+      }
+    }
+    // 奥の酒棚（3段）と瓶
+    const shelfZ = -6.7;
+    const shelfMat = std(0x3a2214, 0.75);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 2.2, 0.05), std(0x24160d, 0.9));
+    back.position.set(cx - 0.2, 2.0, shelfZ - 0.18);
+    s.add(back);
+    const colors = [0x2f7a3a, 0x8a3a1a, 0xb08a2a, 0x4a3a7a, 0x7a1a1a, 0x2a5a6a, 0x9a6a2a];
+    let seed = 3;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let row = 0; row < 3; row++) {
+      const y = 1.25 + row * 0.62;
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 0.05, 0.36), shelfMat);
+      shelf.position.set(cx - 0.2, y, shelfZ);
+      shelf.receiveShadow = true;
+      s.add(shelf);
+      for (let x = COUNTER_X0 + 0.45; x < COUNTER_X1 - 0.75; x += 0.13 + rnd() * 0.12) {
+        if (rnd() < 0.12) continue;
+        s.add(makeBottle(x, y + 0.025, shelfZ + (rnd() - 0.5) * 0.12, colors[Math.floor(rnd() * colors.length)], 0.8 + rnd() * 0.5));
+      }
+    }
+    // 棚の下の作業台と樽
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 0.9, 0.5), std(0x2e1c10, 0.85));
+    bench.position.set(cx - 0.2, 0.45, shelfZ + 0.05);
+    s.add(bench);
+    // ランタン（揺らぐ灯り）：カウンター上に吊るす
+    for (const x of [-3.4, -1.3, 0.8]) {
+      const g = new THREE.Group();
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 2.2, roughness: 0.3 });
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.16, 8), glassMat);
+      const capT = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.08, 8), std(0x1e1a16, 0.5));
+      capT.position.y = 0.12;
+      const capB = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.025, 8), std(0x1e1a16, 0.5));
+      capB.position.y = -0.09;
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.2, 4), std(0x2a2622, 0.5));
+      chain.position.y = 0.75;
+      g.add(glass, capT, capB, chain);
+      g.position.set(x, 2.2, COUNTER_Z - 0.3);
+      const light = new THREE.PointLight(0xffa850, 6, 7, 1.5);
+      light.position.set(x, 2.05, COUNTER_Z + 0.2);
+      s.add(g, light);
+      this.lanterns.push({ light, glass: glassMat, base: 6, phase: x * 3.1 });
+    }
+    // 棚の奥の壁掛けランタン（奥行きが出るように暗めに）
+    for (const x of [-4.2, 1.2]) {
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 1.8 });
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.12), glassMat);
+      glass.position.set(x, 2.95, -7.1);
+      s.add(glass);
+      this.lanterns.push({ light: null as unknown as THREE.PointLight, glass: glassMat, base: 0, phase: x * 2.3 });
+    }
+    // カウンターと客を照らす明かり（影なし）
+    const barLight = new THREE.SpotLight(0xffd8a0, 14, 8, 0.75, 0.6, 1.2);
+    barLight.position.set(-0.7, 3.3, -2.4);
+    barLight.target.position.set(-0.9, 0.9, -4.6);
+    s.add(barLight, barLight.target);
+    // 丸椅子と客
     const names = Object.keys(PATRON_LOOKS);
     PATRON_X.forEach((x, k) => {
-      const sp = new CharSprite(PATRON_LOOKS[names[k]], 1.55, 0xe8dcd0);
-      sp.mesh.position.set(x, 0, PATRON_Z);
+      const st = makeStool(STOOL_SEAT);
+      st.position.set(x, 0, PATRON_Z);
+      s.add(st);
+      const ph = 1.42;
+      const sp = new CharSprite(PATRON_LOOKS[names[k]], ph, 0xffffff);
+      // 座面の高さにお尻が来るように（板の 42/56 の位置が座面）
+      sp.mesh.position.set(x, STOOL_SEAT - ph * (1 - 42 / CHAR_H) + 0.02, PATRON_Z + 0.06);
       sp.mesh.userData.patron = k;
+      sp.mesh.userData.baseY = sp.mesh.position.y;
       s.add(sp.mesh);
       this.patronSprites.push(sp);
       this.patrons.push(sp.mesh);
       this.blinkAt.push(performance.now() + 1000 + Math.random() * 3000);
-      this.anchors.set(`patron-${k}`, new THREE.Vector3(x, k % 2 ? 2.02 : 1.72, PATRON_Z));
+      this.anchors.set(`patron-${k}`, new THREE.Vector3(x, sp.mesh.position.y + (k % 2 ? 1.95 : 1.5), PATRON_Z));
     });
   }
 
@@ -960,7 +1300,8 @@ export class TavernScene {
     const back = aspect < 1.2 ? (1.2 - aspect) : 0;
     const e = ease(this.look);
     const tableLook = LOOK_TABLE.clone().add(new THREE.Vector3(0, back * 0.12, -back * 0.1));
-    const target = new THREE.Vector3().lerpVectors(tableLook, LOOK_COUNTER, e);
+    const counterLook = LOOK_COUNTER.clone().add(new THREE.Vector3(0, -back * 0.8, 0));
+    const target = new THREE.Vector3().lerpVectors(tableLook, counterLook, e);
     const pos = CAM_POS.clone().add(new THREE.Vector3(0, back * 0.9 * (1 - e), back * 0.55 * (1 - e * 0.6)));
     this.camera.position.copy(pos);
     const fovTable = aspect < 1 ? 50 + back * 30 : 50;
@@ -972,17 +1313,18 @@ export class TavernScene {
     const dir = target.sub(pos);
     dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
     this.camera.lookAt(pos.clone().add(dir));
-    // 灯りの揺らぎ（背景を描き直す）と、人物のまばたき・身じろぎ
-    if (now > this.backdrop.next) {
-      paintBackdrop(this.backdrop.ctx, Math.sin(t * 7) * 0.5 + Math.sin(t * 13) * 0.5);
-      this.backdrop.tex.needsUpdate = true;
-      this.backdrop.next = now + 140;
+    // ランタンの揺らぎと、人物のまばたき・身じろぎ
+    for (const l of this.lanterns) {
+      const f = 0.85 + Math.sin(t * 7 + l.phase) * 0.08 + Math.sin(t * 13.3 + l.phase * 2) * 0.07;
+      if (l.light) l.light.intensity = l.base * f;
+      l.glass.emissiveIntensity = 2 * f;
     }
     this.patronSprites.forEach((sp, i) => {
       const blinking = now > this.blinkAt[i];
       if (blinking && now > this.blinkAt[i] + 160) this.blinkAt[i] = now + 1500 + Math.random() * 3500;
       sp.setFrame(blinking ? 1 : 0);
-      sp.mesh.position.y = Math.round(Math.sin(t * 1.6 + i * 1.3) * 1.2) * 0.012;
+      sp.mesh.position.y = sp.mesh.userData.baseY + Math.round(Math.sin(t * 1.6 + i * 1.3) * 1.2) * 0.012;
+      sp.mesh.rotation.y = Math.atan2(this.camera.position.x - sp.mesh.position.x, this.camera.position.z - sp.mesh.position.z);
     });
     // プレイヤーの板はカメラの方を向ける
     for (const sp of this.playerSprites) {
