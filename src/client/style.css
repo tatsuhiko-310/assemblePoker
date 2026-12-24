@@ -546,3 +546,9 @@ blockquote.hint .who { display: block; font-family: var(--body); font-size: 11px
 .dock .sheet { margin: 0; padding: 8px 12px; background: linear-gradient(180deg, rgba(227, 169, 75, 0.16), rgba(227, 169, 75, 0.04)), rgba(26, 19, 14, 0.92); }
 .dock .sheet .sheet-head { font-size: 15px; }
 .look-btn { z-index: 3; }
+@media (max-width: 520px) {
+  .ptag { padding: 3px 6px; }
+  .ptag .pname { font-size: 11px; }
+  .patron3d { max-width: 110px; }
+  .speech { font-size: 12.5px; max-width: 170px; }
+}
