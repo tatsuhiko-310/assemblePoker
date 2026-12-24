@@ -9,6 +9,7 @@ import { DEFAULT_TUNING, TUNING_RANGE, clampTuning, type Tuning } from '../rules
 import { ROOM } from '../rules/params';
 import { sum } from '../rules/cards';
 import { LocalConnection, WsConnection, createRoom, roomExists, type Connection } from './net';
+import { TavernScene, webglAvailable } from './scene3d';
 
 const SOLO_ONLY = import.meta.env.VITE_SOLO === 'true';
 const KEY = 'dungeon-tavern';
@@ -27,6 +28,8 @@ let busyTitle = false;
 let raiseTo: number | null = null;
 let raiseOpen = false;
 const openDetails = new Set<string>();
+let scene3d: TavernScene | null = null;
+let lookCounter = false;
 let dbg = { bust: false, peek: false, kinds: false };
 /** 演出の再生中（デバッグの再生ボタン）に、本物の状態の代わりに見せる場の公開枚数 */
 let replayShown: number | null = null;
@@ -49,6 +52,7 @@ const save = (k: string, v: unknown) => {
 let tuning: Tuning = clampTuning(load('tuning', DEFAULT_TUNING));
 let myName: string = load('profile', { name: '' }).name;
 dbg = load('debug', dbg);
+let use3d: boolean = load('view', { d3: true }).d3 && webglAvailable();
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -559,9 +563,153 @@ function renderGame(r: RoomView): string {
     ${renderMe(r)}
     ${renderActions(r)}
     ${renderTavern(r)}
+    ${webglAvailable() ? '<button class="btn small ghost view-toggle" data-act="toggle-3d">3D表示にする</button>' : ''}
     <details class="panel log" data-k="log"><summary>記録</summary><div class="lines">${log}</div></details>
     ${renderDebug(r)}
   </div>`;
+}
+
+
+// ---------- 3D の卓（HUD） ----------
+function canBuyDrink(g: TableView): boolean {
+  const me = g.players[g.you ?? 0];
+  return g.phase === 'bet' && me.drank == null && !me.folded && !me.out && !me.allIn && me.chips > g.drinkPrice;
+}
+
+function seatTag(r: RoomView, i: number): string {
+  const g = r.game!;
+  const p = g.players[i];
+  const m = r.members[i];
+  const turn = g.phase === 'bet' && g.turn === i;
+  const peek = r.solo && dbg.peek && g.debug && !p.out ? g.debug.hands[i] : null;
+  const hand = p.hand ?? peek;
+  const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
+  const cls = ['tag3d', 'seat3d', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
+  return `<div class="${cls}" data-anchor="seat-${i}">
+    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
+    <div class="line"><span class="chips num">${p.chips}</span>${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}</div>
+    ${hand && hand.length ? `<div class="mini">${hand.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('')}</div>` : ''}
+    <div class="state">${outcomeLabel(g, i)}</div>
+    ${p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : ''}${hintPeek}
+    ${timerBar(r, i)}
+    ${deltaFloat(g, i)}
+  </div>`;
+}
+
+function patronTag(r: RoomView, k: number): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const pt = g.patrons[k];
+  const buyers = pt.buyers.map((b) => (b === you ? 'あなた' : g.players[b].name));
+  const kind = r.solo && dbg.kinds && g.debug ? `<span class="kind">${esc(g.debug.patronKinds[k])}</span>` : '';
+  const mine = g.myHint?.patron === k;
+  const can = canBuyDrink(g);
+  return `<div class="tag3d patron3d ${mine ? 'mine' : ''}" data-anchor="patron-${k}">
+    ${mine ? `<div class="speech">「${esc(g.myHint!.line)}」</div>` : ''}
+    <button class="ptag" data-act="drink" data-patron="${k}" ${can ? '' : 'disabled'}>
+      <span class="pname">${esc(pt.name)}</span>
+      ${can ? `<span class="price">一杯 <b class="num">${g.drinkPrice}</b></span>` : ''}
+      <span class="buyers">${buyers.length ? esc(buyers.join('・')) : ''}</span>
+      ${kind}
+    </button>
+  </div>`;
+}
+
+function boardTag(g: TableView): string {
+  const shown = replayShown ?? g.shown;
+  const vals = replayShown != null && g.debug ? g.debug.board : g.board;
+  const F = sum(vals.slice(0, shown).filter((x): x is number => x != null));
+  const bumped = prev?.game && prev.game.handNo === g.handNo && prev.game.boardSum !== g.boardSum;
+  const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
+  const pot = g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot;
+  return `<div class="board3d" data-anchor="board" data-align="below">
+    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= 6 ? 'final' : ''}">${shown < 6 ? `＋伏せ ${6 - shown}枚` : '確定'}</span></div>
+    <div class="pot ${potGone ? 'vanish' : ''}"><span class="pl">ポット</span><span class="pn num">${pot}</span>${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}</div>
+  </div>`;
+}
+
+function renderHud(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const me = g.players[you];
+  const log = g.log.slice().reverse().map((l) => `<div class="${l.k ?? ''}">${esc(l.t)}</div>`).join('');
+  let risk = '';
+  if (r.solo && dbg.bust && me.hand?.length && !me.out && !me.folded && g.phase !== 'over') {
+    const shown = g.board.filter((c): c is number => c != null);
+    const hint = g.myHint ? parseHint(g.myHint.line) : null;
+    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(shown, hint, g.tuning.liarRate)) * 100)}%</span>`;
+  }
+  const hintLine = g.myHint
+    ? `<div class="hintline ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</div>`
+    : canBuyDrink(g) && !lookCounter
+      ? `<div class="hintline none">視線を上げると、カウンターの客に一杯奢れる</div>`
+      : '';
+  return `<header class="bar3d">
+      <button class="btn ghost small" data-act="leave">退出</button>
+      <div class="meta">
+        <span>ハンド <b class="num">${g.handNo}</b></span>
+        <span>アンティ <b class="num">${g.ante}</b></span>
+        <span class="dim">あと${g.handsToIncrease}で <b class="num">${g.nextAnte}</b></span>
+        ${r.solo ? '' : `<span class="dim">合言葉 <b class="num">${esc(r.code)}</b></span>`}
+      </div>
+      <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
+    </header>
+    ${boardTag(g)}
+    ${seatOrder(g).map((i) => seatTag(r, i)).join('')}
+    ${g.patrons.map((_, k) => patronTag(r, k)).join('')}
+    <button class="btn look-btn" data-act="look">${lookCounter ? '卓へ戻る' : 'カウンターを見る'}</button>
+    ${g.phase === 'over' ? `<div class="center-sheet">${renderOver(r)}</div>` : ''}
+    <div class="dock">
+      ${g.phase === 'end' ? renderResultSheet(g) : ''}
+      ${hintLine}
+      <div class="me3d ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${fellClass(g, you)}">
+        <span class="who">${esc(me.name)}</span>
+        <span class="chips num">${me.chips}</span>
+        ${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}
+        ${outcomeLabel(g, you)}
+        ${risk}
+        ${timerBar(r, you)}
+        ${deltaFloat(g, you)}
+      </div>
+      ${renderActions(r)}
+    </div>
+    <details class="drawer" data-k="drawer"><summary>メニュー</summary>
+      <div class="drawer-body">
+        <button class="btn small ghost" data-act="toggle-3d">2D表示にする</button>
+        <details class="panel log" data-k="log" open><summary>記録</summary><div class="lines">${log}</div></details>
+        ${renderDebug(r)}
+        ${rulesBlock()}
+      </div>
+    </details>`;
+}
+
+function render3d(r: RoomView) {
+  let root = app.querySelector<HTMLElement>('.game3d');
+  if (!root || !scene3d) {
+    scene3d?.dispose();
+    app.innerHTML = '<div class="game3d"><div class="stage"></div><div class="hud"></div></div>';
+    root = app.querySelector<HTMLElement>('.game3d')!;
+    scene3d = new TavernScene(root.querySelector<HTMLElement>('.stage')!, {
+      onPatron: (k) => conn?.send({ type: 'drink', patron: k }),
+      onLook: (c) => {
+        lookCounter = c;
+        render();
+      },
+    });
+    scene3d.setOverlay(root.querySelector<HTMLElement>('.hud')!);
+  }
+  const hud = root.querySelector<HTMLElement>('.hud')!;
+  // 名札の位置は次のフレームまで前の位置のままにする（ちらつき防止）
+  const pos = new Map<string, string>();
+  hud.querySelectorAll<HTMLElement>('[data-anchor]').forEach((el) => pos.set(el.dataset.anchor!, el.style.transform));
+  hud.innerHTML = renderHud(r) + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : '');
+  hud.querySelectorAll<HTMLElement>('[data-anchor]').forEach((el) => {
+    const t = pos.get(el.dataset.anchor!);
+    if (t) el.style.transform = t;
+    else el.style.visibility = 'hidden';
+  });
+  const g = r.game!;
+  scene3d.update(r, { peek: r.solo && dbg.peek && g.debug ? g.debug.hands : null, replayShown });
 }
 
 // ---------- 描画 ----------
@@ -569,14 +717,21 @@ function render() {
   const focus = document.activeElement as HTMLInputElement | null;
   const focusId = focus?.id;
   const sel = focus && 'selectionStart' in focus ? focus.selectionStart : null;
+  // 描き直しで開いていた折りたたみが閉じないようにする
+  app.querySelectorAll<HTMLDetailsElement>('details[data-k]').forEach((d) => (d.open ? openDetails.add(d.dataset.k!) : openDetails.delete(d.dataset.k!)));
+  const in3d = use3d && screen === 'room' && room?.stage === 'game' && room.game;
+  if (!in3d && scene3d) {
+    scene3d.dispose();
+    scene3d = null;
+    lookCounter = false;
+  }
   let html = '';
-  if (screen === 'title') html = renderTitle();
+  if (in3d) render3d(room!);
+  else if (screen === 'title') html = renderTitle();
   else if (!room) html = `<div class="loading">${status === 'open' ? '準備中…' : '酒場へ向かっています…'}<button class="btn ghost small" data-act="leave">やめる</button></div>`;
   else if (room.stage === 'lobby') html = renderLobby(room);
   else html = renderGame(room);
-  // 描き直しで開いていた折りたたみが閉じないようにする
-  app.querySelectorAll<HTMLDetailsElement>('details[data-k]').forEach((d) => (d.open ? openDetails.add(d.dataset.k!) : openDetails.delete(d.dataset.k!)));
-  app.innerHTML = html + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : '');
+  if (!in3d) app.innerHTML = html + (toast ? `<div class="toast" role="status">${esc(toast)}</div>` : '');
   app.querySelectorAll<HTMLDetailsElement>('details[data-k]').forEach((d) => (d.open = openDetails.has(d.dataset.k!)));
   if (focusId) {
     const el = document.getElementById(focusId) as HTMLInputElement | null;
@@ -654,6 +809,14 @@ app.addEventListener('click', (ev) => {
       return conn?.send({ type: 'drink', patron: Number(t.dataset.patron) });
     case 'next':
       return conn?.send({ type: 'next' });
+    case 'look':
+      lookCounter = !lookCounter;
+      scene3d?.setLook(lookCounter);
+      return render();
+    case 'toggle-3d':
+      use3d = !use3d && webglAvailable();
+      save('view', { d3: use3d });
+      return render();
     case 'rematch':
       return conn?.send({ type: 'rematch' });
   }
@@ -725,6 +888,8 @@ function playFx(fx: string) {
       render();
     }, steps.length * 1100 + 1400);
   }
+  if (fx === 'vanish' && scene3d) scene3d.vanishPot();
+  if (fx === 'fell' && scene3d) scene3d.shakeAll();
   if (fx === 'vanish') {
     const el = app.querySelector('.pot');
     el?.classList.remove('vanish');
