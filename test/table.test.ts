@@ -180,7 +180,7 @@ describe('ベット', () => {
     const before = totalChips(t);
     expect(t.drink(i, 2)).toBeNull();
     expect(t.pot).toBe(pot);
-    expect(totalChips(t)).toBe(before - 4);
+    expect(totalChips(t)).toBe(before - 5);
     expect(t.drink(i, 1)).not.toBeNull();
     const v = viewFor(t, i);
     expect(v.myHint!.line).toBe(t.s.patrons[2].hint.line);

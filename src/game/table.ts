@@ -161,7 +161,8 @@ export class Table {
     return sum(this.s.players.map((p) => p.paid));
   }
   get drinkPrice() {
-    return this.s.ante * this.s.tuning.drinkMult;
+    // 酒代は固定（アンティが上がっても変わらない）。古い部屋の状態では既定値
+    return this.s.tuning.drinkPrice ?? 5;
   }
   get handsToIncrease() {
     return handsUntilIncrease(this.s.handNo, this.s.tuning);

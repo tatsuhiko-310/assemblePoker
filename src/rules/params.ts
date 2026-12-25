@@ -6,8 +6,8 @@ export interface Tuning {
   anteBase: number;
   /** 何ハンドごとにアンティが倍になるか */
   anteInterval: number;
-  /** 酒代＝アンティ×この倍率 */
-  drinkMult: number;
+  /** 酒代（固定のゴールド） */
+  drinkPrice: number;
   /** 嘘つきの客が嘘をつく確率 */
   liarRate: number;
   /** CPU の強気度（0〜100） */
@@ -21,7 +21,7 @@ export const DEFAULT_TUNING: Tuning = {
   startingChips: 200,
   anteBase: 2,
   anteInterval: 5,
-  drinkMult: 2,
+  drinkPrice: 5,
   liarRate: 0.2,
   aggression: 50,
   actionSeconds: 30,
@@ -32,7 +32,7 @@ export const TUNING_RANGE: Record<keyof Tuning, [number, number, number]> = {
   startingChips: [50, 1000, 10],
   anteBase: [1, 20, 1],
   anteInterval: [2, 20, 1],
-  drinkMult: [0, 6, 1],
+  drinkPrice: [0, 30, 1],
   liarRate: [0, 0.5, 0.05],
   aggression: [0, 100, 5],
   actionSeconds: [10, 120, 5],
