@@ -53,6 +53,15 @@ let tuning: Tuning = clampTuning(load('tuning', DEFAULT_TUNING));
 let myName: string = load('profile', { name: '' }).name;
 dbg = load('debug', dbg);
 let use3d: boolean = load('view', { d3: true }).d3 && webglAvailable();
+/** 3D のドットの粗さ（1ドットが画面の何ピクセルか。1＝ドット化しない） */
+let pixelScale: number = load('pixel', { s: 2 }).s;
+const PIXEL_STEPS: [number, string][] = [
+  [1, 'なし'],
+  [2, '細かい'],
+  [3, 'ふつう'],
+  [4, '粗い'],
+  [6, 'とても粗い'],
+];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -691,6 +700,7 @@ function renderHud(r: RoomView): string {
     <details class="drawer" data-k="drawer"><summary>メニュー</summary>
       <div class="drawer-body">
         <button class="btn small ghost" data-act="toggle-3d">2D表示にする</button>
+        <div class="pixel-pick"><span>ドットの粗さ</span>${PIXEL_STEPS.map(([v, l]) => `<button class="btn small ${v === pixelScale ? '' : 'ghost'}" data-act="pixel" data-s="${v}">${l}</button>`).join('')}</div>
         <details class="panel log" data-k="log" open><summary>記録</summary><div class="lines">${log}</div></details>
         ${renderDebug(r)}
         ${rulesBlock()}
@@ -712,6 +722,7 @@ function render3d(r: RoomView) {
       },
     });
     scene3d.setOverlay(root.querySelector<HTMLElement>('.hud')!);
+    scene3d.setPixelScale(pixelScale);
   }
   const hud = root.querySelector<HTMLElement>('.hud')!;
   // 名札の位置は次のフレームまで前の位置のままにする（ちらつき防止）
@@ -827,6 +838,11 @@ app.addEventListener('click', (ev) => {
     case 'look':
       lookCounter = !lookCounter;
       scene3d?.setLook(lookCounter);
+      return render();
+    case 'pixel':
+      pixelScale = Number(t.dataset.s) || 2;
+      save('pixel', { s: pixelScale });
+      scene3d?.setPixelScale(pixelScale);
       return render();
     case 'toggle-3d':
       use3d = !use3d && webglAvailable();

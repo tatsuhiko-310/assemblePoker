@@ -1,6 +1,9 @@
 // ドット絵風の仕上げ：低い解像度で描いて、輪郭線・色の段階化・ディザをかけ、拡大はぼかさない
 import * as THREE from 'three';
 
+/** このレイヤーの物（カード）は仕上げをかけず、画面の解像度で最後に上から描く */
+export const CARD_LAYER = 1;
+
 const VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
@@ -51,6 +54,8 @@ void main() {
   c = floor(c * levels + 0.5 + bayer4(gl_FragCoord.xy) * 0.25) / levels;
   c = mix(c, inkColor, edge * 0.85);
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+  // 奥行きも書き出して、あとから描くカードが物の陰に正しく隠れるように
+  gl_FragDepth = texture2D(tDepth, vUv).x;
 }`;
 
 export class PixelPass {
@@ -82,8 +87,9 @@ export class PixelPass {
         inkColor: { value: new THREE.Color(0x140805) },
         levels: { value: 22 },
       },
-      depthTest: false,
-      depthWrite: false,
+      depthTest: true,
+      depthFunc: THREE.AlwaysDepth,
+      depthWrite: true,
       toneMapped: true,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
@@ -91,14 +97,15 @@ export class PixelPass {
     this.postScene.add(this.quad);
   }
 
-  /** CSS の大きさから、低い解像度の描画サイズを決める */
-  setSize(cssW: number, cssH: number) {
-    // 高さがおよそ 360〜480 ドットになるように（カードの数字が読める細かさは残す）
-    this.scale = cssH > 1000 ? 3 : 2;
-    const w = Math.max(1, Math.round(cssW / this.scale));
-    const h = Math.max(1, Math.round(cssH / this.scale));
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(w, h, false);
+  private lightsReady = false;
+
+  /** 画面は端末の解像度のまま、場面だけ 1/scale の解像度で描く */
+  setSize(cssW: number, cssH: number, dpr: number) {
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(cssW, cssH, false);
+    const s = this.scale <= 1 ? 1 / dpr : this.scale;
+    const w = Math.max(1, Math.round(cssW / s));
+    const h = Math.max(1, Math.round(cssH / s));
     this.target.setSize(w, h);
     (this.mat.uniforms.texel.value as THREE.Vector2).set(1 / w, 1 / h);
   }
@@ -106,10 +113,37 @@ export class PixelPass {
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.mat.uniforms.cameraNear.value = camera.near;
     this.mat.uniforms.cameraFar.value = camera.far;
-    this.renderer.setRenderTarget(this.target);
-    this.renderer.render(scene, camera);
-    this.renderer.setRenderTarget(null);
-    this.renderer.render(this.postScene, this.cam);
+    const r = this.renderer;
+    if (!this.lightsReady) {
+      // 灯りはカードの層も照らす。影にはカードも映す
+      scene.traverse((o) => {
+        if ((o as THREE.Light).isLight) {
+          o.layers.enable(CARD_LAYER);
+          const sh = (o as THREE.DirectionalLight).shadow;
+          if (sh?.camera) sh.camera.layers.enable(CARD_LAYER);
+        }
+      });
+      this.lightsReady = true;
+    }
+    camera.layers.set(0);
+    r.setRenderTarget(this.target);
+    r.render(scene, camera);
+    r.setRenderTarget(null);
+    r.render(this.postScene, this.cam);
+    // カードだけ、なめらかなまま上から
+    const autoClear = r.autoClear;
+    const shadowAuto = r.shadowMap.autoUpdate;
+    r.autoClear = false;
+    r.shadowMap.autoUpdate = false;
+    // 背景色があると three は描く前に画面を消してしまうので、この間だけ外す
+    const bg = scene.background;
+    scene.background = null;
+    camera.layers.set(CARD_LAYER);
+    r.render(scene, camera);
+    camera.layers.set(0);
+    scene.background = bg;
+    r.autoClear = autoClear;
+    r.shadowMap.autoUpdate = shadowAuto;
   }
 
   dispose() {

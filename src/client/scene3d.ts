@@ -8,7 +8,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
 import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
-import { PixelPass } from './pixelpass';
+import { CARD_LAYER, PixelPass } from './pixelpass';
 
 const TABLE_Y = 0.76;
 const RX = 1.55;
@@ -51,11 +51,23 @@ function pixelate(src: HTMLCanvasElement, dst: HTMLCanvasElement) {
   ctx.putImageData(img, 0, 0);
 }
 
-function canvasTex(w: number, h: number, paint: Painter, repeat?: [number, number]): THREE.CanvasTexture {
+/** カードの絵：ドットに落とさず、なめらかなまま（数字を読めるように） */
+function cardTex(w: number, h: number, paint: Painter): THREE.CanvasTexture {
+  return canvasTex(w, h, paint, undefined, true);
+}
+
+function canvasTex(w: number, h: number, paint: Painter, repeat?: [number, number], crisp = false): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   paint(canvas.getContext('2d')!, w, h);
+  if (crisp) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    painted.push({ canvas, small: canvas, paint, tex });
+    return tex;
+  }
   // ドット絵風に：大きい絵ほど粗く（1ドット＝元の4〜6ピクセル）
   const px = w >= 1024 ? 6 : 4;
   const small = document.createElement('canvas');
@@ -81,7 +93,7 @@ function repaintAll() {
     const ctx = p.canvas.getContext('2d')!;
     ctx.clearRect(0, 0, p.canvas.width, p.canvas.height);
     p.paint(ctx, p.canvas.width, p.canvas.height);
-    pixelate(p.canvas, p.small);
+    if (p.small !== p.canvas) pixelate(p.canvas, p.small);
     p.tex.needsUpdate = true;
   }
 }
@@ -115,7 +127,7 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
   let t = faceCache.get(key);
   if (t) return t;
   if (kind === 'trap') {
-    t = canvasTex(256, 356, (ctx, w, h) => {
+    t = cardTex(256, 356, (ctx, w, h) => {
       roundRect(ctx, 0, 0, w, h, 22);
       ctx.fillStyle = '#2a0a12';
       ctx.fill();
@@ -166,7 +178,7 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
     boss: { a: '#5a2f2a', b: '#2a1715', edge: '#d0806f', ink: '#ffd0c2', glow: 'rgba(240,120,100,0.6)' },
     adv: { a: '#f7ecd2', b: '#dcc59a', edge: '#a88a52', ink: '#2b1e12', glow: 'rgba(0,0,0,0)' },
   }[kind];
-  t = canvasTex(256, 356, (ctx, w, h) => {
+  t = cardTex(256, 356, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
     g.addColorStop(0, pal.a);
     g.addColorStop(1, pal.b);
@@ -202,7 +214,7 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
 function backTex(boss: boolean): THREE.CanvasTexture {
   const base = boss ? '#3b1715' : '#1b2440';
   const line = boss ? 'rgba(235,150,130,0.75)' : 'rgba(225,232,245,0.8)';
-  return canvasTex(256, 356, (ctx, w, h) => {
+  return cardTex(256, 356, (ctx, w, h) => {
     roundRect(ctx, 0, 0, w, h, 22);
     ctx.fillStyle = '#f1ede4';
     ctx.fill();
@@ -421,6 +433,14 @@ class Card3D {
     this.back.position.y = -0.0006;
     this.front.castShadow = this.back.castShadow = true;
     this.front.receiveShadow = true;
+    // カードは仕上げ（ドット化・ディザ・輪郭線）の外で、画面の解像度で上から描く
+    for (const m of [this.front, this.back]) {
+      m.layers.set(CARD_LAYER);
+      const mat = m.material as THREE.MeshStandardMaterial;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -4;
+      mat.polygonOffsetUnits = -4;
+    }
     this.pivot.add(this.front, this.back);
     this.hinge.position.z = -CARD_H / 2;
     this.pivot.position.z = CARD_H / 2;
@@ -1565,6 +1585,12 @@ export class TavernScene {
   }
 
   /** HUD のボタンなどから覗く／やめる */
+  /** ドットの粗さ（1ドットが画面の何ピクセルか。1＝ドット化しない） */
+  setPixelScale(n: number) {
+    this.pixel.scale = n;
+    this.resize();
+  }
+
   setPeek(on: boolean) {
     this.peeking = on;
   }
@@ -1576,6 +1602,7 @@ export class TavernScene {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const v = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(v, this.camera);
+    this.raycaster.layers.enable(CARD_LAYER);
     return this.raycaster.intersectObjects(cards.filter((c) => c.group.visible).map((c) => c.group), true).length > 0;
   }
 
@@ -1593,7 +1620,7 @@ export class TavernScene {
   private resize() {
     const w = this.root.clientWidth || 1;
     const h = this.root.clientHeight || 1;
-    this.pixel.setSize(w, h);
+    this.pixel.setSize(w, h, Math.min(window.devicePixelRatio || 1, 2));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

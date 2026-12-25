@@ -567,3 +567,6 @@ blockquote.hint .who { display: block; font-family: var(--body); font-size: 11px
 .hud[data-peek='1'] .peekhint, .hud[data-look='counter'] .peekhint { opacity: 0; }
 .board3d { transition: opacity 0.2s; }
 .hud[data-peek='1'] .board3d { opacity: 0.12; }
+/* ドットの粗さの切り替え */
+.pixel-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
+.pixel-pick > span { color: var(--dim); font-size: 12px; margin-right: 4px; }
