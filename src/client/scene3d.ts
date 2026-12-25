@@ -346,6 +346,9 @@ function buildChips(group: THREE.Group, amount: number, scatter = false) {
 }
 
 // ---------- 小道具：カード ----------
+/** しなるカードの分割数と、卓に付いたままの奥側の割合 */
+const BEND_SEGS = 24;
+const BEND_FLAT = 0.14;
 /** 場の i 枚目（全 n 枚、最後の2枚がボス）の置き場所。道が伸びるほど間隔を詰める */
 function boardPos(i: number, n: number): THREE.Vector3 {
   const pathN = n - 2;
@@ -399,6 +402,51 @@ class Card3D {
   useFrontFlip() {
     this.flipAxis = 'x';
     this.pivot.rotation.set(Math.PI, 0, 0);
+    // しなるように、長さ方向に細かく分けた板にする
+    this.front.geometry = new THREE.PlaneGeometry(CARD_W, CARD_H, 1, BEND_SEGS);
+    this.back.geometry = new THREE.PlaneGeometry(CARD_W, CARD_H, 1, BEND_SEGS);
+    this.bendable = true;
+  }
+  bendable = false;
+  private bent = 0;
+  /**
+   * 覗くときのしなり。奥側 BEND_FLAT は卓に付けたまま、手前側を一定の曲率で反らせ、手前の縁で角度 theta になる。
+   * 自分の手札（前後に返して伏せた状態）専用：板の座標から「置き場所（group）座標」へ写した形で計算する。
+   */
+  bend(theta: number) {
+    if (!this.bendable || Math.abs(theta - this.bent) < 1e-4) return;
+    this.bent = theta;
+    const H = CARD_H;
+    const vb = -H / 2 + BEND_FLAT * H;
+    const R = theta > 1e-4 ? (H / 2 - vb) / theta : Infinity;
+    const T = 0.0006;
+    // v（group の z、奥=-H/2・手前=+H/2）に対する中心線の位置と、上向きの法線
+    const at = (v: number): [number, number, number, number] => {
+      if (v <= vb || !Number.isFinite(R)) return [0, v, 1, 0];
+      const a = (v - vb) / R;
+      return [R * (1 - Math.cos(a)), vb + R * Math.sin(a), Math.cos(a), -Math.sin(a)];
+    };
+    for (const [mesh, front] of [[this.front, true], [this.back, false]] as const) {
+      const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const base = (mesh.geometry.userData.base ??= Float32Array.from(pos.array as Float32Array)) as Float32Array;
+      for (let i = 0; i < pos.count; i++) {
+        const py0 = base[i * 3 + 1];
+        const v = front ? py0 : -py0;
+        const [Y, Z, ny, nz] = at(v);
+        if (front) {
+          // 表（下向き）：group = (x, -pz - T, py)
+          pos.setY(i, Z - T * nz);
+          pos.setZ(i, -(Y - T * ny) - T);
+        } else {
+          // 裏（上向き）：group = (x, pz + T, -py)
+          pos.setY(i, -(Z + T * nz));
+          pos.setZ(i, Y + T * ny - T);
+        }
+      }
+      pos.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingSphere();
+    }
   }
   /** 覗いている間、表を少し明るく（卓の灯りの陰になるので） */
   setGlow(k: number) {
@@ -1547,7 +1595,9 @@ export class TavernScene {
     const mine = this.seatCards[this.you] ?? [];
     mine.forEach((c, k) => {
       const e = ease(Math.min(1, this.peekAmt));
-      c.hinge.rotation.x = -e * (0.98 - k * 0.06);
+      // 奥側を卓に付けたまま、手前をしならせて反らす（少しだけ全体も浮かせる）
+      c.hinge.rotation.x = -e * 0.1;
+      c.bend(e * (1.85 - k * 0.1));
       // 2枚は少し外へ開く
       c.hinge.rotation.y = e * (k ? -0.1 : 0.1);
       if (!c.faceUp) c.setGlow(e * 0.55);
