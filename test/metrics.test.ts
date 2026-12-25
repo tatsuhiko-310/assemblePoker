@@ -22,21 +22,21 @@ it('仕様書の参考値と一致する', () => {
   // トラップ2枚・2枚追加（ボスは数字だけ）の試算では 30.2%
   expect(Math.abs(allBust2 / N - 0.302)).toBeLessThan(0.008);
   console.log('3人全滅率', (allBust / N * 100).toFixed(1));
-  const kinds: (HintKind | null)[] = [null, 'exact', 'rough', 'band', 'liar'];
+  const kinds: (HintKind | null)[] = [null, 'exact', 'rough', 'band', 'parity'];
   const certainBy: Record<string, number> = {};
   for (const k of kinds) {
     let certain = 0; const M = 20000;
     for (let i = 0; i < M; i++) {
       const board = dealBoard(shuffle(dungeonDeck(), r)), a = shuffle(adventurerDeck(), r);
-      const hint = k ? makeHint(k, board[board.length - 2], board[board.length - 1], r, 0.2) : null;
-      const b = bustRate(a[0] + a[1], boardTotalDist(visibleBoard(board, 4), hint, 0.2));
+      const hint = k ? makeHint(k, board[board.length - 2], board[board.length - 1], r) : null;
+      const b = bustRate(a[0] + a[1], boardTotalDist(visibleBoard(board, 4), hint));
       if (b < 1e-9 || b > 1 - 1e-9) certain++;
     }
     console.log('生死確定', k, (certain / M * 100).toFixed(1));
     // トラップで伏せ札の枚数が読めなくなるぶん、確定しにくい。ヒントがあると確定しやすくなることだけ確かめる
     certainBy[String(k)] = certain / M;
   }
-  for (const k of ['exact', 'rough', 'band']) expect(certainBy[k]).toBeGreaterThan(certainBy.null);
+  for (const k of ['exact', 'rough', 'band', 'parity']) expect(certainBy[k]).toBeGreaterThan(certainBy.null);
   let hands = 0, vanishedFrac = 0, drinkFrac = 0; const G = 60;
   for (let g = 0; g < G; g++) {
     const t = Table.create(DEFAULT_TUNING, [0, 1, 2].map((i) => ({ name: 'P' + i, cpu: true })), g * 7 + 1);

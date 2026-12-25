@@ -173,7 +173,6 @@ const TUNING_LABELS: [keyof Tuning, string, ((v: number) => string)?][] = [
   ['anteBase', 'アンティ初期値'],
   ['anteInterval', '何ハンドで倍'],
   ['drinkPrice', '酒代', (v) => `${v}G`],
-  ['liarRate', '嘘つきが外す率', pct],
 ];
 
 // ---------- タイトル ----------
@@ -220,7 +219,7 @@ function rulesBlock(): string {
     <p>道は 3枚 → 1枚 と開き、そのたびにベットする。残りの道とボス2枚は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
     <p><b>場の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
     <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた札はめくらない。</p>
-    <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。誰が何を知っているかは毎ハンド入れ替わる。酒代は一杯5ゴールド（設定で変更可）で、ポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
+    <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎ハンド入れ替わる。酒代は一杯5ゴールド（設定で変更可）で、ポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
     <p>アンティは一定ハンドごとに倍になる。ゴールドが尽きたら脱落、最後の1人が勝ち。</p>
   </details>`;
 }
@@ -423,7 +422,7 @@ function renderMe(r: RoomView): string {
   let risk = '';
   if (r.solo && dbg.bust && hand.length && !me.out && !me.folded && g.phase !== 'over') {
     const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    const b = bustRate(sum(hand), boardTotalDist(g.board, hint, g.tuning.liarRate));
+    const b = bustRate(sum(hand), boardTotalDist(g.board, hint));
     risk = `<div class="risk num">全滅率 ${Math.round(b * 100)}%</div>`;
   }
   return `<section class="me ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
@@ -649,7 +648,7 @@ function renderHud(r: RoomView): string {
   let risk = '';
   if (r.solo && dbg.bust && me.hand?.length && !me.out && !me.folded && g.phase !== 'over') {
     const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(g.board, hint, g.tuning.liarRate)) * 100)}%</span>`;
+    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(g.board, hint)) * 100)}%</span>`;
   }
   const hintLine = g.myHint
     ? `<div class="hintline ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</div>`

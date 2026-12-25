@@ -10,12 +10,12 @@ import type { TableView } from './view';
 export function parseHint(line: string): Hint | null {
   let m = line.match(/^奥にいるのは (\d+) だ/);
   if (m) return { kind: 'exact', value: Number(m[1]), line };
-  m = line.match(/^(\d+) だよ/);
-  if (m) return { kind: 'liar', value: Number(m[1]), line };
   m = line.match(/^合わせて (\d+) から (\d+)/);
   if (m) return { kind: 'band', lo: Number(m[1]), hi: Number(m[2]), line };
   if (line.startsWith('荒れてる')) return { kind: 'rough', high: true, line };
   if (line.startsWith('大したこと')) return { kind: 'rough', high: false, line };
+  if (line.includes('偶数だ')) return { kind: 'parity', even: true, line };
+  if (line.includes('奇数だ')) return { kind: 'parity', even: false, line };
   return null;
 }
 
@@ -28,7 +28,7 @@ export function think(v: TableView, seat: number): BotThought {
   const me = v.players[seat];
   const H = sum(me.hand ?? []);
   const hint = v.myHint ? parseHint(v.myHint.line) : null;
-  const dist = boardTotalDist(v.board, hint, v.tuning.liarRate);
+  const dist = boardTotalDist(v.board, hint);
   const opponents = v.players.filter((p, i) => i !== seat && !p.out && !p.folded).length;
   return { bust: bustRate(H, dist), equity: equity(H, dist, opponentHandDist(me.hand ?? []), Math.max(1, opponents)) };
 }

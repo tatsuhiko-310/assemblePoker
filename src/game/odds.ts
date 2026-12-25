@@ -11,7 +11,7 @@ const F_MAX = DUNGEON.max * (4 + TRAP_COUNT * TRAP_EXTRA + BOSS_SIZE);
  * （あれば）ボスについてのヒントから、F の確率分布を返す。添字が F。
  * 伏せた道の札もトラップでありうる（その場合さらに2枚伸びる）。ボスは数字カードだけから出る。
  */
-export function boardTotalDist(board: readonly (number | null)[], hint: Hint | null, liarRate: number): number[] {
+export function boardTotalDist(board: readonly (number | null)[], hint: Hint | null): number[] {
   const pathPart = board.slice(0, board.length - BOSS_SIZE);
   const bossPart = board.slice(board.length - BOSS_SIZE);
   const counts: number[] = [];
@@ -65,7 +65,7 @@ export function boardTotalDist(board: readonly (number | null)[], hint: Hint | n
         for (let n = DUNGEON.min; n <= DUNGEON.max; n++) {
           if (counts[n] <= 0) continue;
           const [a, b] = slots[0] == null ? [n, known] : [known, n];
-          const w = (counts[n] / nums) * (useHint ? hintLikelihood(useHint, a, b, liarRate) : 1);
+          const w = (counts[n] / nums) * (useHint ? hintLikelihood(useHint, a, b) : 1);
           out[n] += w;
         }
       } else {
@@ -75,7 +75,7 @@ export function boardTotalDist(board: readonly (number | null)[], hint: Hint | n
           counts[a]--;
           for (let b = DUNGEON.min; b <= DUNGEON.max; b++) {
             if (counts[b] <= 0) continue;
-            const w = pa * (counts[b] / (nums - 1)) * (useHint ? hintLikelihood(useHint, a, b, liarRate) : 1);
+            const w = pa * (counts[b] / (nums - 1)) * (useHint ? hintLikelihood(useHint, a, b) : 1);
             out[a + b] += w;
           }
           counts[a]++;

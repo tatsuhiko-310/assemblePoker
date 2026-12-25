@@ -228,7 +228,7 @@ export class Table {
     const bossAt = s.board.length - BOSS_SIZE;
     const kinds = shuffle([...HINT_KINDS], rng.next);
     // ヒントはボス2枚についてだけ
-    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], s.board[bossAt], s.board[bossAt + 1], rng.next, s.tuning.liarRate) }));
+    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], s.board[bossAt], s.board[bossAt + 1], rng.next) }));
     s.rng = rng.state;
     s.shown = 0;
     s.street = 0;

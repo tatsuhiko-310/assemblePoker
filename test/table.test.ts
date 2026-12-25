@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Table, type TableState } from '../src/game/table';
 import { viewFor } from '../src/game/view';
-import { botAct, botDrink } from '../src/game/bot';
+import { botAct, botDrink, parseHint } from '../src/game/bot';
 import { DEFAULT_TUNING, anteFor, clampTuning, handsUntilIncrease } from '../src/rules/params';
 import { createRng } from '../src/rules/random';
 import { boardTotalDist, bustRate } from '../src/game/odds';
@@ -53,22 +53,20 @@ describe('ヒント', () => {
     t.drink(t.s.turn, 0);
     expect(t.s.patrons[0].hint.line).toBe(lines[0]);
   });
-  it('正確・大まか・幅は本当のことを言う', () => {
+  it('客はみな本当のことを言う', () => {
     const r = createRng(3).next;
     for (let i = 0; i < 200; i++) {
       const a = 1 + Math.floor(r() * 5), b = 1 + Math.floor(r() * 5);
-      for (const k of ['exact', 'rough', 'band'] as const) expect(hintLikelihood(makeHint(k, a, b, r, 0.2), a, b, 0.2)).toBeGreaterThan(0);
+      for (const k of ['exact', 'rough', 'band', 'parity'] as const) expect(hintLikelihood(makeHint(k, a, b, r), a, b)).toBeGreaterThan(0);
     }
   });
-  it('嘘つきは約2割で外す', () => {
+  it('偶奇のヒントは合計の偶奇と一致し、CPU が読み取れる', () => {
     const r = createRng(5).next;
-    let wrong = 0;
-    for (let i = 0; i < 20000; i++) {
-      const h = makeHint('liar', 1, 1, r, 0.2);
-      if (h.value !== 1) wrong++;
+    for (const [a, b] of [[1, 1], [2, 3], [5, 4], [5, 5]]) {
+      const h = makeHint('parity', a, b, r);
+      expect(h.even).toBe((a + b) % 2 === 0);
+      expect(parseHint(h.line)).toMatchObject({ kind: 'parity', even: h.even });
     }
-    expect(wrong / 20000).toBeGreaterThan(0.18);
-    expect(wrong / 20000).toBeLessThan(0.22);
   });
 });
 
@@ -213,7 +211,7 @@ describe('トラップ', () => {
     expect(t.s.result!.pots[0].winners).toEqual([2]);
   });
   it('トラップ込みの分布は和が1で、実際の配り方と平均が合う', () => {
-    const d = boardTotalDist([null, null, null, null, null, null], null, 0.2);
+    const d = boardTotalDist([null, null, null, null, null, null], null);
     expect(sum(d)).toBeCloseTo(1, 9);
     const mean = d.reduce((a, p, f) => a + p * f, 0);
     const r = createRng(3).next;
@@ -226,9 +224,9 @@ describe('トラップ', () => {
 
 describe('確率', () => {
   it('ヒントなしの場の分布は和が1、ヒントで絞られる', () => {
-    const d = boardTotalDist([null, null, null, null, null, null], null, 0.2);
+    const d = boardTotalDist([null, null, null, null, null, null], null);
     expect(sum(d)).toBeCloseTo(1, 9);
-    const d2 = boardTotalDist([1, 1, 1, 1, null, null], { kind: 'band', lo: 8, hi: 10, line: '' }, 0.2);
+    const d2 = boardTotalDist([1, 1, 1, 1, null, null], { kind: 'band', lo: 8, hi: 10, line: '' });
     expect(d2[12] + d2[13] + d2[14]).toBeCloseTo(1, 9);
     expect(bustRate(13, d2)).toBeGreaterThan(0);
   });
