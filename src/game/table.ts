@@ -1,15 +1,17 @@
 // 卓の進行エンジン。状態はすべて JSON にできる値で持ち、サーバー（Durable Object）とソロで共用する。
 // 時間の経過（ショーダウンの間、持ち時間切れ）はホスト側が auto() / timeout() を呼んで進める。
-import { BOARD_SIZE, HAND_SIZE, SHOWN_BY_STREET, adventurerDeck, dungeonDeck, sum } from '../rules/cards';
+import { BOSS_SIZE, HAND_SIZE, SHOWN_BY_STREET, TRAP_EXTRA, adventurerDeck, dealBoard, dungeonDeck, isTrap, sum } from '../rules/cards';
 import { HINT_KINDS, PATRON_NAMES, makeHint, type Hint } from '../rules/hints';
 import { anteFor, handsUntilIncrease, type Tuning } from '../rules/params';
 import { createRng, shuffle } from '../rules/random';
+
+const cardName = (c: number) => (isTrap(c) ? '罠' : String(c));
 
 export type Action = { type: 'fold' } | { type: 'check' } | { type: 'call' } | { type: 'raise'; to: number } | { type: 'allin' };
 
 /**
  * bet：ベットラウンド中 / runout：全員オールインで場を自動でめくる途中 /
- * show：ショーダウン（showStep 0=手札公開, 1=5枚目, 2=6枚目） / end：ハンド結果表示中 / over：対戦終了
+ * show：ショーダウン（showStep 0=手札公開、以降は伏せた札を1枚ずつ。最後の1枚で決着） / end：ハンド結果表示中 / over：対戦終了
  */
 export type Phase = 'bet' | 'runout' | 'show' | 'end' | 'over';
 
@@ -28,8 +30,8 @@ export interface PlayerState {
   acted: boolean;
   /** 酒を奢った客の番号 */
   drank: number | null;
-  /** ショーダウンで場に届かなくなったタイミング */
-  fellAt: 5 | 6 | null;
+  /** ショーダウンで場に届かなくなったタイミング（場の何枚目をめくったときか） */
+  fellAt: number | null;
 }
 
 export interface PatronState {
@@ -45,7 +47,7 @@ export interface PotResult {
 }
 
 export interface HandResult {
-  /** 全員が降りて1人だけ残った場合の勝者（場の判定なし・残り2枚は伏せたまま） */
+  /** 全員が降りて1人だけ残った場合の勝者（場の判定なし・残りの札は伏せたまま） */
   foldWin: number | null;
   /** 場の合計（foldWin のときは null） */
   F: number | null;
@@ -220,10 +222,12 @@ export class Table {
     const rng = createRng(s.rng);
     const dungeon = shuffle(dungeonDeck(), rng.next);
     const adventurers = shuffle(adventurerDeck(), rng.next);
-    // 場の6枚はハンド開始時に確定
-    s.board = dungeon.slice(0, BOARD_SIZE);
+    // 場（道＋トラップで伸びる分＋ボス2枚）はハンド開始時に確定
+    s.board = dealBoard(dungeon);
+    const bossAt = s.board.length - BOSS_SIZE;
     const kinds = shuffle([...HINT_KINDS], rng.next);
-    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], s.board[4], s.board[5], rng.next, s.tuning.liarRate) }));
+    // ヒントはボス2枚についてだけ
+    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], s.board[bossAt], s.board[bossAt + 1], rng.next, s.tuning.liarRate) }));
     s.rng = rng.state;
     s.shown = 0;
     s.street = 0;
@@ -361,8 +365,10 @@ export class Table {
     s.street++;
     const before = s.shown;
     s.shown = SHOWN_BY_STREET[s.street];
-    const opened = s.board.slice(before, s.shown).join('・');
-    this.log(`場に ${opened} が開いた。場の合計 ${this.boardSum()}。`);
+    const cards = s.board.slice(before, s.shown);
+    this.log(`場に ${cards.map(cardName).join('・')} が開いた。場の合計 ${this.boardSum()}。`);
+    const traps = cards.filter(isTrap).length;
+    if (traps) this.log(`罠だ！ダンジョンが ${traps * TRAP_EXTRA} 枚伸びた。`, 'bad');
     this.beginStreet();
   }
 
@@ -393,16 +399,19 @@ export class Table {
       return true;
     }
     if (s.phase === 'show') {
-      if (s.showStep === 0) {
-        s.showStep = 1;
-        s.shown = 5;
-        const F5 = this.boardSum(5);
-        this.log(`5枚目は ${s.board[4]}。場の合計 ${F5}。`, 'hl');
+      // 最後の1枚の手前までは、1枚ずつめくって落ちた人を記録する
+      if (s.shown < s.board.length - 1) {
+        s.showStep++;
+        s.shown++;
+        const c = s.board[s.shown - 1];
+        const F = this.boardSum();
+        if (isTrap(c)) this.log(`${s.shown}枚目は罠！ダンジョンが ${TRAP_EXTRA} 枚伸びた。場の合計 ${F}。`, 'bad');
+        else this.log(`${s.shown}枚目は ${c}${s.shown > s.board.length - BOSS_SIZE ? '（ボス）' : ''}。場の合計 ${F}。`, 'hl');
         for (let i = 0; i < this.n; i++) {
           const p = s.players[i];
-          if (this.inHand(i) && sum(p.hand) < F5) {
-            p.fellAt = 5;
-            this.log(`　${p.name}は5枚目で場に届かなくなった。`, 'bad');
+          if (this.inHand(i) && p.fellAt === null && sum(p.hand) < F) {
+            p.fellAt = s.shown;
+            this.log(`　${p.name}は${s.shown}枚目で場に届かなくなった。`, 'bad');
           }
         }
         this.touch();
@@ -441,7 +450,7 @@ export class Table {
     const s = this.s;
     const pot = this.pot;
     s.players[w].chips += pot;
-    this.log(`${s.players[w].name}が ${pot} を獲得。残り2枚はめくらない。`, 'good');
+    this.log(`${s.players[w].name}が ${pot} を獲得。残りの札はめくらない。`, 'good');
     this.finish({ foldWin: w, F: null, pots: [{ amount: pot, eligible: [w], winners: [w], vanished: false }], vanished: 0, diff: [] });
   }
 
@@ -479,14 +488,14 @@ export class Table {
 
   private resolveShowdown() {
     const s = this.s;
-    s.showStep = 2;
-    s.shown = 6;
-    const F = this.boardSum(6);
-    this.log(`6枚目は ${s.board[5]}。場の合計は ${F} に確定。`, 'hl');
+    s.showStep++;
+    s.shown = s.board.length;
+    const F = this.boardSum();
+    this.log(`最後の${s.shown}枚目は ${s.board[s.shown - 1]}（ボス）。場の合計は ${F} に確定。`, 'hl');
     for (let i = 0; i < this.n; i++) {
       const p = s.players[i];
       if (this.inHand(i) && p.fellAt === null && sum(p.hand) < F) {
-        p.fellAt = 6;
+        p.fellAt = s.shown;
         this.log(`　${p.name}は最後の1枚で落ちた。`, 'bad');
       }
     }

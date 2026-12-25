@@ -76,12 +76,59 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 const NUM_FONT = (px: number) => `700 ${px}px Cinzel, "Shippori Mincho B1", serif`;
 
-type FaceKind = 'dungeon' | 'boss' | 'adv';
+type FaceKind = 'dungeon' | 'boss' | 'adv' | 'trap';
 const faceCache = new Map<string, THREE.CanvasTexture>();
 function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
   const key = `${kind}:${v}`;
   let t = faceCache.get(key);
   if (t) return t;
+  if (kind === 'trap') {
+    t = canvasTex(256, 356, (ctx, w, h) => {
+      roundRect(ctx, 0, 0, w, h, 22);
+      ctx.fillStyle = '#2a0a12';
+      ctx.fill();
+      ctx.save();
+      roundRect(ctx, 10, 10, w - 20, h - 20, 14);
+      ctx.clip();
+      // 警告の斜め縞
+      for (let x = -h; x < w + h; x += 36) {
+        ctx.fillStyle = '#4a1222';
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + 18, 0);
+        ctx.lineTo(x + 18 + h, h);
+        ctx.lineTo(x + h, h);
+        ctx.fill();
+      }
+      // 下から突き出る棘
+      ctx.fillStyle = '#c8c0c4';
+      for (let i = 0; i < 7; i++) {
+        const x = 18 + i * 37;
+        ctx.beginPath();
+        ctx.moveTo(x, h - 12);
+        ctx.lineTo(x + 16, h - 110 - (i % 2) * 30);
+        ctx.lineTo(x + 32, h - 12);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#e05a70';
+      ctx.lineWidth = 6;
+      roundRect(ctx, 12, 12, w - 24, h - 24, 14);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(255,60,90,0.8)';
+      ctx.shadowBlur = 26;
+      ctx.fillStyle = '#ffd0d8';
+      ctx.font = '800 130px "Shippori Mincho B1", serif';
+      ctx.fillText('罠', w / 2, h / 2 - 30);
+      ctx.shadowBlur = 0;
+      ctx.font = '700 30px "Zen Kaku Gothic New", sans-serif';
+      ctx.fillText('道が2枚伸びる', w / 2, h / 2 + 56);
+    });
+    faceCache.set(key, t);
+    return t;
+  }
   const pal = {
     dungeon: { a: '#34495c', b: '#1c2833', edge: '#6f93b3', ink: '#bfe3fb', glow: 'rgba(159,208,240,0.55)' },
     boss: { a: '#5a2f2a', b: '#2a1715', edge: '#d0806f', ink: '#ffd0c2', glow: 'rgba(240,120,100,0.6)' },
@@ -299,6 +346,17 @@ function buildChips(group: THREE.Group, amount: number, scatter = false) {
 }
 
 // ---------- 小道具：カード ----------
+/** 場の i 枚目（全 n 枚、最後の2枚がボス）の置き場所。道が伸びるほど間隔を詰める */
+function boardPos(i: number, n: number): THREE.Vector3 {
+  const pathN = n - 2;
+  const step = pathN <= 4 ? 0.155 : pathN <= 6 ? 0.145 : 0.134;
+  const gap = 0.09;
+  const width = pathN * step + gap + 2 * 0.155;
+  const x0 = -width / 2 + step / 2 - 0.05;
+  const x = i < pathN ? x0 + i * step : x0 + pathN * step - step / 2 + gap + 0.155 / 2 + (i - pathN) * 0.155;
+  return new THREE.Vector3(x, TABLE_Y + 0.002, -0.14);
+}
+
 const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
 const backMat = { normal: null as THREE.Material | null, boss: null as THREE.Material | null };
 
@@ -1073,15 +1131,41 @@ export class TavernScene {
     this.handNo = g.handNo;
     const last = this.last;
 
-    // 場のカード
+    // 場のカード（道＋ボス2枚。罠がめくれると道が伸びる）
     const shown = opts.replayShown ?? g.shown;
     const vals = opts.replayShown != null && g.debug ? g.debug.board : g.board;
+    let grew = 0;
+    while (this.board.length < vals.length) {
+      // 伸びた道はボスの手前に差し込む
+      const c = new Card3D(false);
+      this.board.splice(this.board.length - 2, 0, c);
+      this.scene.add(c.group);
+      grew++;
+    }
+    // 並びが決まってから、山から滑らせて置く
+    for (let k = 0; k < grew; k++) {
+      const i = this.board.length - 2 - grew + k;
+      this.slide(this.board[i].group, new THREE.Vector3(0, TABLE_Y + 0.3, -0.75), boardPos(i, this.board.length), now + 650 + k * 160, 420);
+    }
+    // 演出の再生が終わって並びが短くなったら、余った道を片付ける
+    if (this.board.length > vals.length) {
+      const extra = this.board.splice(vals.length - 2, this.board.length - vals.length);
+      for (const c of extra) this.scene.remove(c.group);
+      this.layoutBoard(now, 0);
+    }
+    if (grew) {
+      this.layoutBoard(now + 550, grew);
+      this.shakeAll();
+    }
+    const bossAt = this.board.length - 2;
     this.board.forEach((c, i) => {
       const v = i < shown ? vals[i] : null;
       if (v != null && !c.faceUp) {
-        c.setFace(i >= 4 ? 'boss' : 'dungeon', v);
+        const trap = v === 0;
+        c.setFace(trap ? 'trap' : i >= bossAt ? 'boss' : 'dungeon', v);
         const lastShown = opts.replayShown != null ? opts.replayShown - 1 : (last?.shown ?? 0);
-        this.flip(c, true, now + (i - lastShown) * 140 * (i < 4 ? 1 : 0), i >= 4 ? 700 : 450, i >= 4);
+        const big = i >= bossAt || trap;
+        this.flip(c, true, now + (i - lastShown) * 140 * (i < 4 ? 1 : 0), big ? 700 : 450, big);
       } else if (v == null && c.faceUp) this.flip(c, false, now, 250);
     });
 
@@ -1155,10 +1239,10 @@ export class TavernScene {
     for (const cs of this.seatCards) for (const c of cs) this.scene.remove(c.group);
     this.board = [];
     const dealFrom = new THREE.Vector3(0, TABLE_Y + 0.3, -0.75);
-    for (let i = 0; i < 6; i++) {
-      const c = new Card3D(i >= 4);
-      const x = i < 4 ? -0.52 + i * 0.155 : 0.2 + (i - 4) * 0.155;
-      const to = new THREE.Vector3(x + 0.03, TABLE_Y + 0.002, -0.14);
+    const n = g.board.length;
+    for (let i = 0; i < n; i++) {
+      const c = new Card3D(i >= n - 2);
+      const to = boardPos(i, n);
       this.board.push(c);
       this.scene.add(c.group);
       this.slide(c.group, dealFrom, to, now + 300 + i * 70, 380);
@@ -1186,6 +1270,17 @@ export class TavernScene {
       this.seatCards[i] = cards;
     });
     this.last = null;
+  }
+
+  /** 場の並びを詰め直す（伸びた直後の分 fresh 枚はスライドに任せる） */
+  private layoutBoard(t0: number, fresh: number) {
+    const n = this.board.length;
+    this.board.forEach((c, i) => {
+      if (i >= n - 2 - fresh && i < n - 2) return;
+      const from = c.group.position.clone();
+      const to = boardPos(i, n);
+      this.tween(t0, 400, (k) => c.group.position.lerpVectors(from, to, ease(k)));
+    });
   }
 
   // ---------- 演出の部品 ----------

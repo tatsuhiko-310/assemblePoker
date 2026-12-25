@@ -6,7 +6,8 @@ import { DEFAULT_TUNING, anteFor, clampTuning, handsUntilIncrease } from '../src
 import { createRng } from '../src/rules/random';
 import { boardTotalDist, bustRate } from '../src/game/odds';
 import { hintLikelihood, makeHint } from '../src/rules/hints';
-import { sum } from '../src/rules/cards';
+import { dealBoard, dungeonDeck, sum, visibleBoard } from '../src/rules/cards';
+import { shuffle } from '../src/rules/random';
 
 const seats = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, cpu: true }));
 const totalChips = (t: Table) => sum(t.s.players.map((p) => p.chips)) + t.pot;
@@ -188,11 +189,46 @@ describe('ベット', () => {
   });
 });
 
+describe('トラップ', () => {
+  it('道にトラップがめくれると道が2枚伸び、伸びた先のトラップでさらに伸びる', () => {
+    // 山札の並び：1, 罠, 2, 3, 4, 罠, 5, 5 | 1, 2 → 道 = 1,罠,2,3,4,罠,5,5（4+2+2=8枚）、ボス = 次の数字2枚
+    const deck = [1, 0, 2, 3, 4, 0, 5, 5, 1, 2, 3, 4, 2];
+    expect(dealBoard(deck)).toEqual([1, 0, 2, 3, 4, 0, 5, 5, 1, 2]);
+    // ボスはトラップを飛ばして数字だけ
+    expect(dealBoard([1, 2, 3, 4, 0, 5, 1])).toEqual([1, 2, 3, 4, 5, 1]);
+  });
+  it('見せる場は、置かれた道（めくれた罠の分だけ伸びる）＋ボス2枚', () => {
+    const b = [1, 0, 2, 3, 4, 5, 5, 5];
+    expect(visibleBoard(b, 0)).toEqual([null, null, null, null, null, null]);
+    expect(visibleBoard(b, 3)).toEqual([1, 0, 2, null, null, null, null, null]);
+    expect(visibleBoard(b, 8)).toEqual(b);
+  });
+  it('ショーダウンでは伏せた札を1枚ずつめくり、落ちた枚数を記録する', () => {
+    // 道 1,罠,2,3,4,5 ／ ボス 5,5 → F = 25
+    const t = rigged(3, [1, 0, 2, 3, 4, 5, 5, 5], [[6, 7], [10, 10], [12, 13]]);
+    playToEnd(t);
+    expect(t.s.result!.F).toBe(25);
+    expect(t.s.players[0].fellAt).toBe(6); // 13：6枚目で 15
+    expect(t.s.players[1].fellAt).toBe(8); // 20：最後で 25
+    expect(t.s.result!.pots[0].winners).toEqual([2]);
+  });
+  it('トラップ込みの分布は和が1で、実際の配り方と平均が合う', () => {
+    const d = boardTotalDist([null, null, null, null, null, null], null, 0.2);
+    expect(sum(d)).toBeCloseTo(1, 9);
+    const mean = d.reduce((a, p, f) => a + p * f, 0);
+    const r = createRng(3).next;
+    let s = 0;
+    const N = 40000;
+    for (let i = 0; i < N; i++) s += sum(dealBoard(shuffle(dungeonDeck(), r)));
+    expect(Math.abs(mean - s / N)).toBeLessThan(0.1);
+  });
+});
+
 describe('確率', () => {
   it('ヒントなしの場の分布は和が1、ヒントで絞られる', () => {
-    const d = boardTotalDist([], null, 0.2);
+    const d = boardTotalDist([null, null, null, null, null, null], null, 0.2);
     expect(sum(d)).toBeCloseTo(1, 9);
-    const d2 = boardTotalDist([1, 1, 1, 1], { kind: 'band', lo: 8, hi: 10, line: '' }, 0.2);
+    const d2 = boardTotalDist([1, 1, 1, 1, null, null], { kind: 'band', lo: 8, hi: 10, line: '' }, 0.2);
     expect(d2[12] + d2[13] + d2[14]).toBeCloseTo(1, 9);
     expect(bustRate(13, d2)).toBeGreaterThan(0);
   });

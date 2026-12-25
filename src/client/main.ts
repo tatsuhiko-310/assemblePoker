@@ -153,6 +153,8 @@ function card(v: number | null, kind: 'dungeon' | 'boss' | 'slot' | 'adv' | 'bac
   if (kind === 'slot') return `<div class="card slot ${cls}"></div>`;
   if (kind === 'back') return `<div class="card back ${cls}"><span class="mark"></span></div>`;
   if (kind === 'boss') return `<div class="card boss ${cls}"><span class="mark"></span><span class="cap">伏</span></div>`;
+  // トラップ（0）
+  if (v === 0 && kind === 'dungeon') return `<div class="card trap ${cls}"><span class="num">罠</span></div>`;
   return `<div class="card ${kind} ${cls}"><span class="num">${v}</span></div>`;
 }
 
@@ -213,10 +215,11 @@ function renderTitle(): string {
 
 function rulesBlock(): string {
   return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
-    <p>手札は冒険者（6〜13）の2枚。場はダンジョン（1〜5）の6枚で、ハンドの初めに決まっている。</p>
-    <p>場は 3枚 → 1枚 と開き、そのたびにベットする。最後の2枚（ボス）は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
-    <p><b>場の6枚の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
-    <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた2枚はめくらない。</p>
+    <p>手札は冒険者（6〜13）の2枚。場はダンジョン（1〜5）の道4枚とボス2枚で、ハンドの初めに決まっている。</p>
+    <p>ダンジョンの山札には<b>罠が2枚</b>混ざっている。罠は0点で、めくれると<b>道が2枚伸びる</b>（伸びた先の罠でさらに伸びる）。ボスに罠は出ない。</p>
+    <p>道は 3枚 → 1枚 と開き、そのたびにベットする。残りの道とボス2枚は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
+    <p><b>場の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
+    <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた札はめくらない。</p>
     <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。誰が何を知っているかは毎ハンド入れ替わる。酒代はポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
     <p>アンティは一定ハンドごとに倍になる。ゴールドが尽きたら脱落、最後の1人が勝ち。</p>
   </details>`;
@@ -344,28 +347,39 @@ function renderSeat(r: RoomView, i: number): string {
   </div>`;
 }
 
+/** まだ出ていない罠の数（伏せ札に罠が残っていれば、さらに伸びうる） */
+function trapsLeft(vals: readonly (number | null)[], shown: number): string {
+  const seen = vals.slice(0, shown).filter((c) => c === 0).length;
+  const left = 2 - seen;
+  const hiddenPath = Math.max(0, vals.length - 2 - shown);
+  return left > 0 && hiddenPath > 0 ? `（罠 残り${left}）` : '';
+}
+
 function renderBoard(g: TableView): string {
   const shown = replayShown ?? g.shown;
   const prevShown = replayShown != null ? replayShown - 1 : (prev?.game && prev.game.handNo === g.handNo ? prev.game.shown : 0);
   const boardVals = replayShown != null && g.debug ? g.debug.board : g.board;
+  // 場は 道（罠で伸びる）＋ボス2枚。ボスは常に最後の2枚
+  const n = boardVals.length;
+  const bossAt = n - 2;
   const cards: string[] = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < n; i++) {
     const v = i < shown ? boardVals[i] : null;
     const fresh = i < shown && i >= prevShown;
-    if (v != null) cards.push(card(v, 'dungeon', `${fresh ? 'flip' : ''} ${i >= 4 ? 'boss-open' : ''} ${fresh && i >= 4 ? 'slam' : ''}`));
-    else if (i >= 4) cards.push(card(null, 'boss', g.phase === 'bet' ? 'breathe' : g.phase === 'show' ? 'tense' : ''));
+    if (v != null) cards.push(card(v, 'dungeon', `${fresh ? 'flip' : ''} ${i >= bossAt ? 'boss-open' : ''} ${fresh && (i >= bossAt || v === 0) ? 'slam' : ''}`));
+    else if (i >= bossAt) cards.push(card(null, 'boss', g.phase === 'bet' ? 'breathe' : g.phase === 'show' ? 'tense' : ''));
     else cards.push(card(null, 'slot'));
   }
   const F = sum(boardVals.slice(0, shown).filter((x): x is number => x != null));
   const bumped = prev?.game && prev.game.handNo === g.handNo && prev.game.boardSum !== g.boardSum;
   const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
   return `<section class="dungeon">
-    <div class="dlabel">ダンジョン<span class="dim">　残り ${6 - shown} 枚</span></div>
-    <div class="cards"><div class="grp">${cards.slice(0, 4).join('')}</div><div class="grp bossgrp">${cards.slice(4).join('')}</div></div>
+    <div class="dlabel">ダンジョン<span class="dim">　伏せ ${n - Math.min(shown, n)} 枚</span></div>
+    <div class="cards"><div class="grp">${cards.slice(0, bossAt).join('')}</div><div class="grp bossgrp">${cards.slice(bossAt).join('')}</div></div>
     <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}">
       <span class="fl">場の合計</span>
       <span class="fn num">${F}</span>
-      ${shown < 6 ? `<span class="fq">＋伏せ札 ${6 - shown}枚</span>` : '<span class="fq final">確定</span>'}
+      ${shown < n ? `<span class="fq">＋伏せ札 ${n - shown}枚${trapsLeft(boardVals, shown)}</span>` : '<span class="fq final">確定</span>'}
     </div>
     <div class="pot ${potGone ? 'vanish' : ''}">
       <span class="pl">ポット</span><span class="pn num">${g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot}</span>
@@ -408,9 +422,8 @@ function renderMe(r: RoomView): string {
   const hand = me.hand ?? [];
   let risk = '';
   if (r.solo && dbg.bust && hand.length && !me.out && !me.folded && g.phase !== 'over') {
-    const shown = g.board.filter((c): c is number => c != null);
     const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    const b = bustRate(sum(hand), boardTotalDist(shown, hint, g.tuning.liarRate));
+    const b = bustRate(sum(hand), boardTotalDist(g.board, hint, g.tuning.liarRate));
     risk = `<div class="risk num">全滅率 ${Math.round(b * 100)}%</div>`;
   }
   return `<section class="me ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
@@ -439,7 +452,7 @@ function renderActions(r: RoomView): string {
   if (!L) {
     let msg = '';
     if (g.phase === 'runout') msg = '全員オールイン。場をめくる…';
-    else if (g.phase === 'show') msg = g.showStep === 0 ? '5枚目をめくる…' : '最後の1枚…';
+    else if (g.phase === 'show') msg = g.shown >= g.board.length - 1 ? '最後の1枚…' : g.shown >= g.board.length - 2 ? 'ボスをめくる…' : '伏せた札をめくる…';
     else if (me.out) msg = '脱落しました。観戦中';
     else if (me.folded) msg = 'このハンドは降りています';
     else if (me.allIn) msg = 'オールイン中';
@@ -623,7 +636,7 @@ function boardTag(g: TableView): string {
   const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
   const pot = g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot;
   return `<div class="board3d" data-anchor="board" data-align="below">
-    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= 6 ? 'final' : ''}">${shown < 6 ? `＋伏せ ${6 - shown}枚` : '確定'}</span></div>
+    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= vals.length ? 'final' : ''}">${shown < vals.length ? `＋伏せ ${vals.length - shown}枚${trapsLeft(vals, shown)}` : '確定'}</span></div>
     <div class="pot ${potGone ? 'vanish' : ''}"><span class="pl">ポット</span><span class="pn num">${pot}</span>${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}</div>
   </div>`;
 }
@@ -635,9 +648,8 @@ function renderHud(r: RoomView): string {
   const log = g.log.slice().reverse().map((l) => `<div class="${l.k ?? ''}">${esc(l.t)}</div>`).join('');
   let risk = '';
   if (r.solo && dbg.bust && me.hand?.length && !me.out && !me.folded && g.phase !== 'over') {
-    const shown = g.board.filter((c): c is number => c != null);
     const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(shown, hint, g.tuning.liarRate)) * 100)}%</span>`;
+    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(g.board, hint, g.tuning.liarRate)) * 100)}%</span>`;
   }
   const hintLine = g.myHint
     ? `<div class="hintline ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</div>`
@@ -876,7 +888,8 @@ function playFx(fx: string) {
   if (!g) return;
   if (fx === 'flip') {
     if (!g.debug) return;
-    const steps = [4, 5, 6];
+    const steps: number[] = [];
+    for (let n = 4; n <= g.debug.board.length; n++) steps.push(n);
     steps.forEach((n, k) =>
       setTimeout(() => {
         replayShown = n;

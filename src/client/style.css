@@ -554,3 +554,6 @@ blockquote.hint .who { display: block; font-family: var(--body); font-size: 11px
 }
 /* 木の卓の上でも読めるように */
 .board3d, .board3d * { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 10px rgba(0, 0, 0, 0.6); }
+/* 罠のカード */
+.card.trap { background: repeating-linear-gradient(135deg, #3a1020 0 6px, #22080f 6px 12px); border: 1px solid #c0405a; color: #ffb0c0; box-shadow: 0 0 10px rgba(220, 60, 90, 0.45); }
+.card.trap .num { font-family: var(--display); font-weight: 800; font-size: 18px; }

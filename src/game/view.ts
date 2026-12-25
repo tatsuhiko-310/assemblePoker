@@ -1,5 +1,5 @@
 // 各プレイヤーに「見てよいものだけ」を渡すための視点。
-import { sum } from '../rules/cards';
+import { sum, visibleBoard } from '../rules/cards';
 import { HINT_LABEL } from '../rules/hints';
 import type { Tuning } from '../rules/params';
 import type { HandResult, Legal, LogEntry, Phase } from './table';
@@ -17,7 +17,7 @@ export interface PlayerView {
   drank: number | null;
   /** 見えている手札（自分のもの、またはショーダウンで公開されたもの） */
   hand: number[] | null;
-  fellAt: 5 | 6 | null;
+  fellAt: number | null;
   connected: boolean;
 }
 
@@ -30,7 +30,7 @@ export interface TableView {
   handsToIncrease: number;
   drinkPrice: number;
   button: number;
-  /** 6枚。未公開は null */
+  /** 卓に置かれた場（道＋ボス2枚、ボスは常に最後の2枚）。未公開は null、トラップは 0 */
   board: (number | null)[];
   shown: number;
   boardSum: number;
@@ -82,7 +82,7 @@ export function viewFor(t: Table, you: number | null, opts: { connected?: boolea
     handsToIncrease: t.handsToIncrease,
     drinkPrice: t.drinkPrice,
     button: s.button,
-    board: s.board.map((c, i) => (i < s.shown ? c : null)),
+    board: visibleBoard(s.board, s.shown),
     shown: s.shown,
     boardSum: t.boardSum(),
     pot: t.pot,

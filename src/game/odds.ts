@@ -1,44 +1,97 @@
 // 場の最終合計 F の分布と、手札合計 H の勝率を厳密に計算する。
 // 共倒れ率（デバッグ表示）と CPU の判断で共用する。
-import { ADVENTURER, BOARD_SIZE, DUNGEON, sum } from '../rules/cards';
+import { ADVENTURER, BOSS_SIZE, DUNGEON, TRAP, TRAP_COUNT, TRAP_EXTRA, sum } from '../rules/cards';
 import { hintLikelihood, type Hint } from '../rules/hints';
 
-/** 公開済みの場 shown と（あれば）ヒントから、F の確率分布を返す。添字が F */
-export function boardTotalDist(shown: readonly number[], hint: Hint | null, liarRate: number): number[] {
+/** F の上限（道の最大 4+2×トラップ枚数 と ボス2枚がすべて 5 の場合） */
+const F_MAX = DUNGEON.max * (4 + TRAP_COUNT * TRAP_EXTRA + BOSS_SIZE);
+
+/**
+ * 卓に見えている場 board（道の置かれた分＋ボス2枚。未公開は null、トラップは 0）と、
+ * （あれば）ボスについてのヒントから、F の確率分布を返す。添字が F。
+ * 伏せた道の札もトラップでありうる（その場合さらに2枚伸びる）。ボスは数字カードだけから出る。
+ */
+export function boardTotalDist(board: readonly (number | null)[], hint: Hint | null, liarRate: number): number[] {
+  const pathPart = board.slice(0, board.length - BOSS_SIZE);
+  const bossPart = board.slice(board.length - BOSS_SIZE);
   const counts: number[] = [];
   for (let n = DUNGEON.min; n <= DUNGEON.max; n++) counts[n] = DUNGEON.copies;
-  for (const c of shown) counts[c]--;
-  let left = (DUNGEON.max - DUNGEON.min + 1) * DUNGEON.copies - shown.length;
-  const k = BOARD_SIZE - shown.length;
-  const base = sum(shown);
-  const dist = new Array<number>(DUNGEON.max * BOARD_SIZE + 1).fill(0);
-  const slot: number[] = [];
-  let total = 0;
-  const rec = (depth: number, w: number, s: number) => {
-    if (depth === k) {
-      let weight = w;
-      // 最後の2枚（5枚目・6枚目）がヒントの対象
-      if (hint) weight *= hintLikelihood(hint, slot[k - 2], slot[k - 1], liarRate);
-      if (weight > 0) {
-        dist[s] += weight;
-        total += weight;
+  let traps = TRAP_COUNT;
+  for (const c of board) {
+    if (c == null) continue;
+    if (c === TRAP) traps--;
+    else counts[c]--;
+  }
+  const base = sum(board.filter((c): c is number => c != null));
+  const hiddenPath = pathPart.filter((c) => c == null).length;
+  const bossKnown = bossPart.map((c) => c);
+  // ボスが両方公開済みならヒントは関係ない
+  const useHint = hint && bossKnown.some((c) => c == null) ? hint : null;
+
+  const memo = new Map<string, Float64Array>();
+  const key = (need: number, t: number) => `${need}|${t}|${counts.slice(DUNGEON.min).join(',')}`;
+  // 道の残り need 枚（トラップでさらに伸びる）とボスの未公開分を引いたときの、加算分の分布（重み付き）
+  const rec = (need: number): Float64Array => {
+    const k = key(need, traps);
+    const hit = memo.get(k);
+    if (hit) return hit;
+    const out = new Float64Array(F_MAX + 1);
+    let nums = 0;
+    for (let n = DUNGEON.min; n <= DUNGEON.max; n++) nums += counts[n];
+    if (need > 0) {
+      const total = nums + traps;
+      for (let n = DUNGEON.min; n <= DUNGEON.max; n++) {
+        if (counts[n] <= 0) continue;
+        const p = counts[n] / total;
+        counts[n]--;
+        const sub = rec(need - 1);
+        counts[n]++;
+        for (let f = 0; f + n <= F_MAX; f++) if (sub[f]) out[f + n] += p * sub[f];
       }
-      return;
+      if (traps > 0) {
+        const p = traps / total;
+        traps--;
+        const sub = rec(need - 1 + TRAP_EXTRA);
+        traps++;
+        for (let f = 0; f <= F_MAX; f++) if (sub[f]) out[f] += p * sub[f];
+      }
+    } else {
+      // ボス：未公開の枠を数字カードから順に引く
+      const slots = bossKnown;
+      const unknown = slots.filter((c) => c == null).length;
+      if (unknown === 0) out[0] = 1;
+      else if (unknown === 1) {
+        const known = slots.find((c) => c != null)!;
+        for (let n = DUNGEON.min; n <= DUNGEON.max; n++) {
+          if (counts[n] <= 0) continue;
+          const [a, b] = slots[0] == null ? [n, known] : [known, n];
+          const w = (counts[n] / nums) * (useHint ? hintLikelihood(useHint, a, b, liarRate) : 1);
+          out[n] += w;
+        }
+      } else {
+        for (let a = DUNGEON.min; a <= DUNGEON.max; a++) {
+          if (counts[a] <= 0) continue;
+          const pa = counts[a] / nums;
+          counts[a]--;
+          for (let b = DUNGEON.min; b <= DUNGEON.max; b++) {
+            if (counts[b] <= 0) continue;
+            const w = pa * (counts[b] / (nums - 1)) * (useHint ? hintLikelihood(useHint, a, b, liarRate) : 1);
+            out[a + b] += w;
+          }
+          counts[a]++;
+        }
+      }
     }
-    for (let n = DUNGEON.min; n <= DUNGEON.max; n++) {
-      if (counts[n] <= 0) continue;
-      const p = counts[n] / left;
-      counts[n]--;
-      left--;
-      slot[depth] = n;
-      rec(depth + 1, w * p, s + n);
-      counts[n]++;
-      left++;
-    }
+    memo.set(k, out);
+    return out;
   };
-  // ヒントは伏せた2枚が未公開のときだけ意味がある
-  if (k < 2) hint = null;
-  rec(0, 1, base);
+  const add = rec(hiddenPath);
+  const dist = new Array<number>(F_MAX + 1).fill(0);
+  let total = 0;
+  for (let f = 0; f + base <= F_MAX; f++) {
+    dist[f + base] = add[f];
+    total += add[f];
+  }
   if (total > 0) for (let i = 0; i < dist.length; i++) dist[i] /= total;
   return dist;
 }

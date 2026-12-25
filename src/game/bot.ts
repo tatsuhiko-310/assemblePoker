@@ -28,8 +28,7 @@ export function think(v: TableView, seat: number): BotThought {
   const me = v.players[seat];
   const H = sum(me.hand ?? []);
   const hint = v.myHint ? parseHint(v.myHint.line) : null;
-  const shown = v.board.filter((c): c is number => c != null);
-  const dist = boardTotalDist(shown, hint, v.tuning.liarRate);
+  const dist = boardTotalDist(v.board, hint, v.tuning.liarRate);
   const opponents = v.players.filter((p, i) => i !== seat && !p.out && !p.folded).length;
   return { bust: bustRate(H, dist), equity: equity(H, dist, opponentHandDist(me.hand ?? []), Math.max(1, opponents)) };
 }
