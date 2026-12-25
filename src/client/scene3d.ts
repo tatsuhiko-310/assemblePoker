@@ -525,16 +525,28 @@ function std(color: number, rough = 0.8) {
 }
 
 // ---------- 家具（3D） ----------
+/** 木のジョッキ（たが付き） */
 function makeMug(x: number, y: number, z: number): THREE.Group {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.036, 0.1, 12), std(0x8a5a2e, 0.7));
-  body.position.y = 0.05;
-  const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.041, 0.018, 12), std(0xf3ead2, 0.9));
-  foam.position.y = 0.1;
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.008, 6, 12, Math.PI), std(0x8a5a2e, 0.7));
-  handle.rotation.z = -Math.PI / 2;
-  handle.position.set(0.04, 0.05, 0);
-  g.add(body, foam, handle);
+  const wood = std(0x9a6634, 0.75);
+  const iron = new THREE.MeshStandardMaterial({ color: 0x3a3430, metalness: 0.5, roughness: 0.5 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.12, 10), wood);
+  body.position.y = 0.06;
+  g.add(body);
+  for (const hy of [0.02, 0.1]) {
+    const hoop = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.012, 10, 1, true), iron);
+    hoop.position.y = hy;
+    g.add(hoop);
+  }
+  const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.014, 10), std(0xf3ead2, 0.9));
+  foam.position.y = 0.12;
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.08, 0.018), wood);
+  handle.position.set(0.058, 0.06, 0);
+  const hT = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.014, 0.018), wood);
+  hT.position.set(0.05, 0.095, 0);
+  const hB = hT.clone();
+  hB.position.y = 0.025;
+  g.add(foam, handle, hT, hB);
   g.position.set(x, y, z);
   g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   return g;
@@ -557,24 +569,74 @@ function makeBottle(x: number, y: number, z: number, color: number, scale = 1): 
   return g;
 }
 
+/** 木の丸椅子（厚い座面に3本脚） */
 function makeStool(seatY: number): THREE.Group {
   const g = new THREE.Group();
-  const wood = std(0x5a361c, 0.7);
-  const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 20), wood);
-  seat.position.y = seatY;
+  const wood = std(0x7a4e2a, 0.75);
+  const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 14), wood);
+  seat.position.y = seatY - 0.01;
   seat.castShadow = true;
   g.add(seat);
-  for (let k = 0; k < 4; k++) {
-    const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, seatY, 6), std(0x3e2412, 0.8));
-    leg.position.set(Math.cos(a) * 0.13, seatY / 2, Math.sin(a) * 0.13);
-    leg.rotation.set(Math.sin(a) * 0.08, 0, -Math.cos(a) * 0.08);
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2 + 0.3;
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.045, seatY, 0.045), std(0x5a361c, 0.8));
+    leg.position.set(Math.cos(a) * 0.12, seatY / 2 - 0.03, Math.sin(a) * 0.12);
+    leg.rotation.set(Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12);
     g.add(leg);
   }
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 6, 20), std(0x3e2412, 0.8));
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = seatY * 0.4;
-  g.add(ring);
+  return g;
+}
+
+/** 蝋燭（燭台つき）。炎の材質を返すので揺らがせる */
+function makeCandle(h = 0.14, holder = true): { group: THREE.Group; flame: THREE.MeshStandardMaterial } {
+  const g = new THREE.Group();
+  if (holder) {
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.015, 10), new THREE.MeshStandardMaterial({ color: 0x5a4a38, metalness: 0.5, roughness: 0.5 }));
+    dish.position.y = 0.008;
+    g.add(dish);
+  }
+  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.032, h, 10), new THREE.MeshStandardMaterial({ color: 0xf4e8cc, emissive: 0x4a3010, roughness: 0.6 }));
+  wax.position.y = h / 2 + 0.015;
+  const flame = new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffa030, emissiveIntensity: 2 });
+  const f = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.05, 6), flame);
+  f.position.y = h + 0.045;
+  g.add(wax, f);
+  return { group: g, flame };
+}
+
+/** 長い木の卓（架台式） */
+function makeTrestleTable(len: number, wid: number): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std(0x8a5a30, 0.7);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, wid), wood);
+  top.position.y = 0.76;
+  top.castShadow = top.receiveShadow = true;
+  g.add(top);
+  for (const x of [-len / 2 + 0.25, len / 2 - 0.25]) {
+    for (const sgn of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.82, 0.07), std(0x5a361c, 0.8));
+      leg.position.set(x, 0.38, sgn * 0.16);
+      leg.rotation.x = sgn * 0.35;
+      g.add(leg);
+    }
+  }
+  const stretcher = new THREE.Mesh(new THREE.BoxGeometry(len - 0.5, 0.07, 0.07), std(0x5a361c, 0.8));
+  stretcher.position.y = 0.25;
+  g.add(stretcher);
+  return g;
+}
+
+function makeBench(len: number): THREE.Group {
+  const g = new THREE.Group();
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.3), std(0x7a4e2a, 0.75));
+  seat.position.y = 0.45;
+  seat.castShadow = true;
+  g.add(seat);
+  for (const x of [-len / 2 + 0.15, len / 2 - 0.15]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.45, 0.24), std(0x5a361c, 0.8));
+    leg.position.set(x, 0.225, 0);
+    g.add(leg);
+  }
   return g;
 }
 
@@ -605,7 +667,7 @@ function makeBarrel(): THREE.Group {
     new THREE.MeshStandardMaterial({
       map: canvasTex(256, 128, (c, w, h) => {
         for (let i = 0; i < 16; i++) {
-          c.fillStyle = ['#6b4325', '#5e3a20', '#73492a'][i % 3];
+          c.fillStyle = ['#94602f', '#87562a', '#a06a36'][i % 3];
           c.fillRect((i * w) / 16, 0, w / 16, h);
           c.fillStyle = '#2a1a0e';
           c.fillRect((i * w) / 16, 0, 2, h);
@@ -717,6 +779,7 @@ export class TavernScene {
   private ro: ResizeObserver;
   private clock = new THREE.Clock();
   private spot!: THREE.SpotLight;
+  private flames: THREE.Mesh[] = [];
   private lanterns: { light: THREE.PointLight; glass: THREE.MeshStandardMaterial; base: number; phase: number }[] = [];
   private patronSprites: CharSprite[] = [];
   private playerSprites: (CharSprite | null)[] = [];
@@ -770,9 +833,9 @@ export class TavernScene {
     }
     root.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'stage-canvas';
-    this.scene.background = new THREE.Color(0x160a06);
+    this.scene.background = new THREE.Color(0x2a1a0e);
     // 煙った空気：遠くほど赤茶に霞む
-    this.scene.fog = new THREE.Fog(0x220e08, 3.5, 13);
+    this.scene.fog = new THREE.Fog(0x3a2412, 4.5, 15);
     this.buildRoom();
     this.buildTable();
     this.buildCounter();
@@ -837,8 +900,8 @@ export class TavernScene {
   private buildRoom() {
     const s = this.scene;
     // 店全体を暖色で明るく：天井側は灯りの色、床側は木の照り返し
-    s.add(new THREE.HemisphereLight(0xffa868, 0x2a1008, 0.4));
-    s.add(new THREE.AmbientLight(0x4a2416, 0.45));
+    s.add(new THREE.HemisphereLight(0xffc888, 0x4a2c14, 0.75));
+    s.add(new THREE.AmbientLight(0x6a4424, 0.5));
     // 卓の真上の吊りランプ：卓に琥珀色の光だまりを作る
     const spot = new THREE.SpotLight(0xffbe78, 34, 7, 0.55, 0.85, 1.3);
     spot.position.set(0.15, 3.1, 0.25);
@@ -853,10 +916,10 @@ export class TavernScene {
     const floorTex = canvasTex(512, 512, (c, w, h) => {
       const n = 8;
       for (let i = 0; i < n; i++) {
-        c.fillStyle = ['#4a2e1a', '#55341d', '#432a18', '#4f321c'][i % 4];
+        c.fillStyle = ['#7a4e2a', '#86572f', '#714826', '#80532d'][i % 4];
         c.fillRect((i * w) / n, 0, w / n, h);
-        c.fillStyle = '#1c110a';
-        c.fillRect((i * w) / n, 0, 3, h);
+        c.fillStyle = '#3a2210';
+        c.fillRect((i * w) / n, 0, 4, h);
         c.fillRect((i * w) / n, ((i * 197) % h), w / n, 3);
         for (let k = 0; k < 14; k++) {
           c.fillStyle = 'rgba(30,16,8,0.35)';
@@ -873,30 +936,43 @@ export class TavernScene {
     floor.receiveShadow = true;
     s.add(floor);
 
-    const brick = canvasTex(256, 256, (c, w, h) => {
-      c.fillStyle = '#2a1a14';
+    // 漆喰と木組みの壁（下は腰板）：柱と横木を描き込む
+    const timber = canvasTex(256, 256, (c, w, h) => {
+      c.fillStyle = '#d2b48a';
       c.fillRect(0, 0, w, h);
-      const bh = 32;
-      for (let row = 0; row < h / bh; row++) {
-        const off = row % 2 ? 32 : 0;
-        for (let x = -off; x < w; x += 64) {
-          c.fillStyle = ['#6a3a2a', '#5e3426', '#734232', '#583024', '#66402e'][(row * 3 + x / 64 + 5) % 5 | 0];
-          c.fillRect(x + 3, row * bh + 3, 58, bh - 6);
-        }
+      // 漆喰のむら
+      for (let i = 0; i < 40; i++) {
+        c.fillStyle = i % 2 ? 'rgba(170,130,80,0.18)' : 'rgba(240,215,170,0.18)';
+        c.beginPath();
+        c.ellipse((i * 71) % w, (i * 53) % h, 20 + (i % 5) * 8, 10 + (i % 3) * 6, 0, 0, Math.PI * 2);
+        c.fill();
       }
-      noise(c, w, h, 0.1, 12000);
-    }, [6, 2]);
-    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0x7a5a50 });
-    const plank = canvasTex(256, 256, (c, w, h) => {
-      for (let i = 0; i < 8; i++) {
-        c.fillStyle = ['#3a2416', '#331f13', '#3f2818'][i % 3];
-        c.fillRect(0, (i * h) / 8, w, h / 8);
-        c.fillStyle = '#160d07';
-        c.fillRect(0, (i * h) / 8, w, 2);
-      }
-      noise(c, w, h, 0.07, 9000);
-    }, [4, 2]);
-    const plankMat = new THREE.MeshStandardMaterial({ map: plank, roughness: 0.9 });
+      const wood = (x: number, y: number, ww: number, hh: number) => {
+        c.fillStyle = '#5a361a';
+        c.fillRect(x, y, ww, hh);
+        c.fillStyle = '#704424';
+        c.fillRect(x + 3, y + 3, ww - 6, Math.max(2, hh - 6));
+        c.fillStyle = '#2e1a0c';
+        c.fillRect(x, y, ww, 3);
+        c.fillRect(x, y, 3, hh);
+      };
+      // 腰板（下の 1/4）
+      for (let x = 0; x < w; x += 32) wood(x, h * 0.74, 32, h * 0.26);
+      // 柱・横木・筋かい
+      wood(0, 0, 26, h);
+      wood(0, h * 0.7, w, 18);
+      wood(0, h * 0.06, w, 16);
+      c.save();
+      c.beginPath();
+      c.rect(26, h * 0.06 + 16, w - 26, h * 0.64 - 16);
+      c.clip();
+      c.translate(26, h * 0.7);
+      c.rotate(-Math.atan2(h * 0.64, w - 26));
+      wood(0, -8, Math.hypot(w, h), 16);
+      c.restore();
+    }, [6, 1]);
+    const brickMat = new THREE.MeshStandardMaterial({ map: timber, roughness: 0.95 });
+    const plankMat = brickMat;
     const wall = (w: number, h: number, mat: THREE.Material, x: number, z: number, ry: number) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       m.position.set(x, h / 2, z);
@@ -905,53 +981,67 @@ export class TavernScene {
       s.add(m);
       return m;
     };
-    // 奥（東）：レンガの壁。北（左）：レンガの壁。背後（西）と南：板壁
+    // 四方とも漆喰と木組みの壁
     wall(11, 3.6, brickMat, -1.2, -7.2, 0);
     wall(10.4, 3.6, brickMat, -5.6, -2.0, Math.PI / 2);
     wall(11, 3.6, plankMat, -1.2, 3.2, Math.PI);
     wall(10.4, 3.6, plankMat, 4.2, -2.0, -Math.PI / 2);
+    this.buildFireplace();
     // 天井と梁
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x24140a, 1));
+    const ceilTex = canvasTex(256, 256, (c, w, h) => {
+      for (let i = 0; i < 8; i++) {
+        c.fillStyle = ['#6a4222', '#5e3a1e', '#704626'][i % 3];
+        c.fillRect((i * w) / 8, 0, w / 8, h);
+        c.fillStyle = '#2a170a';
+        c.fillRect((i * w) / 8, 0, 3, h);
+      }
+    }, [4, 4]);
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.9 }));
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set(-0.7, 3.6, -2.0);
     s.add(ceil);
     for (let x = -5; x <= 3.6; x += 1.4) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x2a180c, 0.8));
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 10.4), std(0x4a2c14, 0.8));
       beam.position.set(x, 3.45, -2.0);
       s.add(beam);
     }
-    // 壁の赤い差し色の灯り（左手・右手・奥）
-    for (const [x, y, z, c] of [[-5.4, 2.2, -2.4, 0xff2a18], [4.0, 2.2, -3.6, 0xff3a20], [-2.6, 3.0, -7.0, 0xff3018], [1.5, 1.9, 3.0, 0xff5a28]] as const) {
-      const l = new THREE.PointLight(c, 3.5, 5, 1.5);
-      l.position.set(x, y, z);
+    // 壁の燭台（蝋燭の灯り）
+    for (const [x, y, z, ry] of [[-5.5, 2.0, -5.2, Math.PI / 2], [4.1, 2.0, -3.6, -Math.PI / 2], [-3.6, 2.4, -7.1, 0], [1.5, 2.4, -7.1, 0], [1.5, 2.0, 3.1, Math.PI]] as const) {
+      const g = new THREE.Group();
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.03), std(0x4a2c14, 0.8));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.16), new THREE.MeshStandardMaterial({ color: 0x2a2622, metalness: 0.5, roughness: 0.5 }));
+      arm.position.set(0, -0.06, 0.08);
+      const c = makeCandle(0.12);
+      c.group.position.set(0, -0.06, 0.16);
+      g.add(plate, arm, c.group);
+      g.position.set(x, y, z);
+      g.rotation.y = ry;
+      s.add(g);
+      const l = new THREE.PointLight(0xffa040, 2.6, 4.5, 1.5);
+      l.position.copy(g.localToWorld(new THREE.Vector3(0, 0.1, 0.25)));
       s.add(l);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.12), new THREE.MeshStandardMaterial({ color: 0xff6040, emissive: c, emissiveIntensity: 3 }));
-      lamp.position.set(x, y, z);
-      s.add(lamp);
+      this.lanterns.push({ light: l, glass: c.flame, base: 2.6, phase: x * 1.7 + z });
     }
-    // 酒棚の上のネオン管（琥珀色）
-    const neon = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.04, 0.04), new THREE.MeshStandardMaterial({ color: 0xffb060, emissive: 0xff8a30, emissiveIntensity: 4 }));
-    neon.position.set(-1.6, 3.15, -7.1);
-    s.add(neon);
-    const neonLight = new THREE.PointLight(0xff8a30, 4, 5, 1.5);
-    neonLight.position.set(-1.6, 3.0, -6.8);
-    s.add(neonLight);
     // 北の壁の看板
     const signFace = new THREE.MeshStandardMaterial({
       map: canvasTex(512, 160, (c, w, h) => {
-        c.fillStyle = '#5a1a14';
-        c.fillRect(0, 0, w, h);
-        c.strokeStyle = '#c8963c';
-        c.lineWidth = 8;
-        c.strokeRect(8, 8, w - 16, h - 16);
-        c.fillStyle = '#f0c878';
+        // 木の看板に焼き文字
+        for (let i = 0; i < 4; i++) {
+          c.fillStyle = ['#8a5a30', '#7e522c', '#946234', '#835630'][i];
+          c.fillRect(0, (i * h) / 4, w, h / 4);
+          c.fillStyle = '#4a2c14';
+          c.fillRect(0, (i * h) / 4, w, 3);
+        }
+        c.strokeStyle = '#3a2210';
+        c.lineWidth = 10;
+        c.strokeRect(5, 5, w - 10, h - 10);
+        c.fillStyle = '#2a160a';
         c.font = 'bold 84px "Shippori Mincho B1", serif';
         c.textAlign = 'center';
         c.textBaseline = 'middle';
         c.fillText('ダンジョン酒場', w / 2, h / 2 + 4);
       }),
-      emissive: 0x2a0a04,
-      roughness: 0.6,
+      roughness: 0.8,
     });
     const signWood = std(0x3a2414);
     // 北の壁（x=-5.6）に掛け、+x の面に文字
@@ -959,26 +1049,30 @@ export class TavernScene {
     sign.position.set(-5.55, 2.5, -1.0);
     s.add(sign);
 
-    // 北側：もう一つの丸卓（空いている）と椅子
+    // 北側：長い木の卓と長椅子（空いている）。蝋燭とジョッキ
     const other = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.07, 40), std(0x5a3820, 0.7));
-    top.position.y = 0.74;
-    top.castShadow = top.receiveShadow = true;
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.3, 0.72, 16), std(0x2a1a0e));
-    ped.position.y = 0.36;
-    other.add(top, ped, makeMug(0.25, 0.775, 0.1), makeMug(-0.2, 0.775, -0.25));
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.02, 20), std(0xd8d0c0, 0.5));
-    plate.position.set(-0.1, 0.785, 0.2);
+    const tt = makeTrestleTable(1.9, 0.8);
+    other.add(tt, makeMug(0.45, 0.8, 0.12), makeMug(-0.55, 0.8, -0.18));
+    const cnd = makeCandle(0.16);
+    cnd.group.position.set(-0.05, 0.8, 0.05);
+    other.add(cnd.group);
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.02, 12), std(0x9a7a50, 0.6));
+    plate.position.set(0.15, 0.81, -0.2);
     other.add(plate);
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2 + 0.5;
-      const ch = makeChair();
-      ch.position.set(Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95);
-      ch.rotation.y = -a - Math.PI / 2;
-      other.add(ch);
+    for (const z of [-0.65, 0.65]) {
+      const bn = makeBench(1.8);
+      bn.position.z = z;
+      other.add(bn);
     }
     other.position.set(-3.6, 0, -0.9);
+    other.rotation.y = Math.PI / 2;
     s.add(other);
+    const otherLight = new THREE.PointLight(0xffa040, 2.2, 3, 1.5);
+    otherLight.position.set(-3.6, 1.1, -0.9);
+    s.add(otherLight);
+    this.lanterns.push({ light: otherLight, glass: cnd.flame, base: 2.2, phase: 4.2 });
+    // 車輪の燭台（北の卓の上に吊る）
+    s.add(this.makeChandelier(-3.6, 2.75, -0.9));
 
     // 背後〜南：樽
     for (const [x, z, r] of [[3.2, 1.9, 0], [3.75, 1.4, 0.6], [3.4, 2.5, 1.2], [-4.9, 2.4, 0.3]] as const) {
@@ -988,7 +1082,7 @@ export class TavernScene {
       s.add(b);
     }
     // 南：手すりと下り階段
-    const railMat = std(0x3a2414, 0.7);
+    const railMat = std(0x6a4222, 0.7);
     const rx = 2.7;
     const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 4.8), railMat);
     railTop.position.set(rx, 0.95, -4.2);
@@ -1003,10 +1097,111 @@ export class TavernScene {
     hole.position.set(rx + 0.75, 0.003, -4.2);
     s.add(hole);
     for (let i = 0; i < 9; i++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.4), std(0x4a2e1a, 0.85));
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.4), std(0x7a4e2a, 0.85));
       step.position.set(rx + 0.75, -0.18 * i - 0.02, -2.1 - i * 0.4);
       s.add(step);
     }
+  }
+
+  /** 石造りの暖炉（北の壁）。炎は揺らぐ */
+  private buildFireplace() {
+    const s = this.scene;
+    const stone = canvasTex(256, 256, (c, w, h) => {
+      c.fillStyle = '#3a322a';
+      c.fillRect(0, 0, w, h);
+      const rows = 8;
+      for (let r = 0; r < rows; r++) {
+        const bh = h / rows;
+        let x = (r % 2) * -24;
+        let k = r * 7;
+        while (x < w) {
+          const bw = 40 + ((k * 13) % 24);
+          c.fillStyle = ['#8a7a66', '#7a6c5a', '#958470', '#6e6252', '#84745f'][k % 5];
+          c.fillRect(x + 3, r * bh + 3, bw - 6, bh - 6);
+          c.fillStyle = 'rgba(255,240,210,0.15)';
+          c.fillRect(x + 3, r * bh + 3, bw - 6, 3);
+          x += bw;
+          k++;
+        }
+      }
+    }, [2, 2]);
+    const stoneMat = new THREE.MeshStandardMaterial({ map: stone, roughness: 0.95 });
+    const g = new THREE.Group();
+    // 炉の両脇・上の煙突
+    const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.35), stoneMat);
+    jambL.position.set(0.25, 0.6, -0.6);
+    const jambR = jambL.clone();
+    jambR.position.z = 0.6;
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.22, 1.6), std(0x5a361c, 0.8));
+    lintel.position.set(0.28, 1.31, 0);
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.2, 1.25), stoneMat);
+    chimney.position.set(0.22, 2.5, 0);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.2, 0.9), std(0x140c08, 1));
+    back.position.set(0.02, 0.6, 0);
+    const hearth = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 1.8), stoneMat);
+    hearth.position.set(0.4, 0.04, 0);
+    g.add(jambL, jambR, lintel, chimney, back, hearth);
+    // 薪と炎
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6), std(0x4a2c14, 0.9));
+      log.rotation.x = Math.PI / 2;
+      log.rotation.y = (i - 1) * 0.4;
+      log.position.set(0.3, 0.13 + (i === 1 ? 0.07 : 0), (i - 1) * 0.08);
+      g.add(log);
+    }
+    const fireMat = new THREE.MeshStandardMaterial({ color: 0xffc060, emissive: 0xff7a10, emissiveIntensity: 3, transparent: true, opacity: 0.92 });
+    const coreMat = new THREE.MeshStandardMaterial({ color: 0xfff0b0, emissive: 0xffd060, emissiveIntensity: 3 });
+    for (let i = 0; i < 5; i++) {
+      const f = new THREE.Mesh(new THREE.ConeGeometry(0.07 + (i % 2) * 0.03, 0.34 + (i % 3) * 0.1, 6), i === 2 ? coreMat : fireMat);
+      f.position.set(0.3, 0.3, (i - 2) * 0.1);
+      f.userData.baseH = f.position.y;
+      g.add(f);
+      this.flames.push(f);
+    }
+    g.position.set(-5.55, 0, -3.4);
+    s.add(g);
+    const fire = new THREE.PointLight(0xff8a30, 9, 7, 1.4);
+    fire.position.set(-5.0, 0.6, -3.4);
+    s.add(fire);
+    this.lanterns.push({ light: fire, glass: fireMat, base: 9, phase: 1.3 });
+  }
+
+  /** 車輪型の燭台（鎖で吊る） */
+  private makeChandelier(x: number, y: number, z: number): THREE.Group {
+    const g = new THREE.Group();
+    const wood = std(0x5a361c, 0.8);
+    const iron = new THREE.MeshStandardMaterial({ color: 0x2a2622, metalness: 0.5, roughness: 0.5 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 6, 20), wood);
+    ring.rotation.x = Math.PI / 2;
+    g.add(ring);
+    for (let k = 0; k < 4; k++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.04, 0.04), wood);
+      spoke.rotation.y = (k * Math.PI) / 4;
+      g.add(spoke);
+    }
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const c = makeCandle(0.12, false);
+      c.group.position.set(Math.cos(a) * 0.5, 0.03, Math.sin(a) * 0.5);
+      g.add(c.group);
+      this.lanterns.push({ light: null as unknown as THREE.PointLight, glass: c.flame, base: 0, phase: k * 1.9 + x });
+    }
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2;
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.0, 4), iron);
+      chain.position.set(Math.cos(a) * 0.22, 0.45, Math.sin(a) * 0.22);
+      chain.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45);
+      g.add(chain);
+    }
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.0, 4), iron);
+    top.position.y = 1.35;
+    g.add(top);
+    g.position.set(x, y, z);
+    const l = new THREE.PointLight(0xffb060, 4, 5, 1.4);
+    l.position.set(x, y - 0.1, z);
+    this.scene.add(l);
+    this.lanterns.push({ light: l, glass: new THREE.MeshStandardMaterial(), base: 4, phase: x * 2.2 });
+    return g;
   }
 
   private buildTable() {
@@ -1068,8 +1263,12 @@ export class TavernScene {
     const len = COUNTER_X1 - COUNTER_X0;
     const cx = (COUNTER_X0 + COUNTER_X1) / 2;
     const woodTex = canvasTex(512, 128, (c, w, h) => {
-      c.fillStyle = '#6a4024';
+      c.fillStyle = '#9a6634';
       c.fillRect(0, 0, w, h);
+      for (let i = 0; i < 4; i++) {
+        c.fillStyle = '#4a2c14';
+        c.fillRect(0, (i * h) / 4, w, 3);
+      }
       for (let i = 0; i < 60; i++) {
         c.strokeStyle = `rgba(${40 + (i % 3) * 10},20,8,0.25)`;
         c.lineWidth = 1 + (i % 3);
@@ -1082,16 +1281,16 @@ export class TavernScene {
       noise(c, w, h, 0.06, 8000);
     }, [3, 1]);
     const panelTex = canvasTex(256, 128, (c, w, h) => {
-      c.fillStyle = '#3a2214';
-      c.fillRect(0, 0, w, h);
-      for (let x = 0; x < w; x += 64) {
-        c.fillStyle = '#4a2c18';
-        c.fillRect(x + 8, 12, 48, h - 24);
-        c.fillStyle = '#5a3820';
-        c.fillRect(x + 8, 12, 48, 4);
-        c.fillStyle = '#1e1009';
+      // 縦の板張り
+      for (let x = 0; x < w; x += 32) {
+        c.fillStyle = ['#7e5028', '#734824', '#86562c', '#6e4522'][(x / 32) % 4];
+        c.fillRect(x, 0, 32, h);
+        c.fillStyle = '#3a2210';
         c.fillRect(x, 0, 3, h);
       }
+      c.fillStyle = '#4a2c14';
+      c.fillRect(0, 0, w, 8);
+      c.fillRect(0, h - 10, w, 10);
       noise(c, w, h, 0.07, 5000);
     }, [len / 1.3, 1]);
     // 前板と天板
@@ -1107,45 +1306,85 @@ export class TavernScene {
     const end = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.02, 0.75), new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.8 }));
     end.position.set(COUNTER_X1, 0.51, COUNTER_Z - 0.35);
     s.add(end);
-    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 8), new THREE.MeshStandardMaterial({ color: 0xb08a50, metalness: 0.8, roughness: 0.3 }));
-    rail.rotation.z = Math.PI / 2;
-    rail.position.set(cx, 0.2, COUNTER_Z + 0.12);
-    s.add(rail);
     // カウンターの上：ジョッキ、瓶、帳簿
     for (const [x, kind] of [[-3.9, 'mug'], [-3.1, 'bottle'], [-2.35, 'mug'], [-1.3, 'mug'], [-0.6, 'bottle'], [-0.2, 'mug'], [0.85, 'mug'], [1.3, 'book']] as const) {
       if (kind === 'mug') s.add(makeMug(x + 0.12, 1.095, COUNTER_Z - 0.18));
-      else if (kind === 'bottle') s.add(makeBottle(x, 1.095, COUNTER_Z - 0.45, 0x2f6a3a));
-      else {
-        const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.22), std(0x5a1a14));
+      else if (kind === 'bottle') {
+        // 蝋燭
+        const c = makeCandle(0.15);
+        c.group.position.set(x, 1.095, COUNTER_Z - 0.4);
+        s.add(c.group);
+        this.lanterns.push({ light: null as unknown as THREE.PointLight, glass: c.flame, base: 0, phase: x * 4.1 });
+      } else {
+        const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.22), std(0x5a3a1a));
         book.position.set(x, 1.12, COUNTER_Z - 0.4);
         book.rotation.y = 0.3;
         s.add(book);
       }
     }
-    // 奥の酒棚（3段）と瓶
+    // 奥の壁：樽の台（2段積み・呑み口つき）と、壺やジョッキの木棚
     const shelfZ = -6.7;
-    const shelfMat = std(0x3a2214, 0.75);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 2.2, 0.05), std(0x24160d, 0.9));
-    back.position.set(cx - 0.2, 2.0, shelfZ - 0.18);
-    s.add(back);
-    const colors = [0x2f7a3a, 0x8a3a1a, 0xb08a2a, 0x4a3a7a, 0x7a1a1a, 0x2a5a6a, 0x9a6a2a];
+    const shelfMat = std(0x7a4e2a, 0.75);
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.15, 0.7), std(0x6a4222, 0.8));
+    rack.position.set(-2.1, 0.575, shelfZ);
+    s.add(rack);
+    const tapMat = new THREE.MeshStandardMaterial({ color: 0x6a5a40, metalness: 0.6, roughness: 0.4 });
+    for (const [bx, by] of [[-2.65, 1.48], [-1.55, 1.48], [-2.1, 2.1]] as const) {
+      const b = makeBarrel();
+      // 横に寝かせて、底をこちらに向ける
+      b.rotation.x = Math.PI / 2;
+      b.position.set(bx, by, shelfZ - 0.42);
+      b.scale.setScalar(1.05);
+      s.add(b);
+      const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 6), tapMat);
+      tap.rotation.x = Math.PI / 2;
+      tap.position.set(bx, by - 0.12, shelfZ + 0.52);
+      s.add(tap);
+    }
+    // 右の木棚：瓶は少しだけ、壺・ジョッキ・皿
+    const colors = [0x3a5a2a, 0x5a2a4a, 0x2a3a6a, 0x6a2a1a];
     let seed = 3;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    for (let row = 0; row < 3; row++) {
-      const y = 1.25 + row * 0.62;
-      const shelf = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 0.05, 0.36), shelfMat);
-      shelf.position.set(cx - 0.2, y, shelfZ);
+    const sx0 = -0.4;
+    const sx1 = COUNTER_X1 - 0.3;
+    const sw = sx1 - sx0;
+    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.6, 0.4), shelfMat);
+    sideL.position.set(sx0, 1.3, shelfZ);
+    const sideR = sideL.clone();
+    sideR.position.x = sx1;
+    const backBoard = new THREE.Mesh(new THREE.BoxGeometry(sw, 2.6, 0.04), std(0x5a361c, 0.85));
+    backBoard.position.set((sx0 + sx1) / 2, 1.3, shelfZ - 0.18);
+    s.add(sideL, sideR, backBoard);
+    for (let row = 0; row < 4; row++) {
+      const y = 0.5 + row * 0.6;
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.05, 0.38), shelfMat);
+      shelf.position.set((sx0 + sx1) / 2, y, shelfZ);
       shelf.receiveShadow = true;
       s.add(shelf);
-      for (let x = COUNTER_X0 + 0.45; x < COUNTER_X1 - 0.75; x += 0.13 + rnd() * 0.12) {
-        if (rnd() < 0.12) continue;
-        s.add(makeBottle(x, y + 0.025, shelfZ + (rnd() - 0.5) * 0.12, colors[Math.floor(rnd() * colors.length)], 0.8 + rnd() * 0.5));
+      for (let x = sx0 + 0.15; x < sx1 - 0.12; x += 0.16 + rnd() * 0.1) {
+        const r = rnd();
+        if (r < 0.15) continue;
+        if (row === 3 && r < 0.6) s.add(makeBottle(x, y + 0.025, shelfZ, colors[Math.floor(rnd() * colors.length)], 0.85));
+        else if (r < 0.55) s.add(makeMug(x, y + 0.025, shelfZ));
+        else if (r < 0.8) {
+          // 素焼きの壺
+          const jug = new THREE.Mesh(
+            new THREE.LatheGeometry([0, 0.05, 0.075, 0.07, 0.035, 0.04].map((rr, i) => new THREE.Vector2(rr + 0.001, i * 0.04)), 10),
+            std([0xa0603a, 0x8a5a34, 0xb07848][Math.floor(rnd() * 3)], 0.85),
+          );
+          jug.position.set(x, y + 0.025, shelfZ);
+          s.add(jug);
+        } else {
+          const plates = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 12), std(0xc0a070, 0.6));
+          plates.position.set(x, y + 0.05, shelfZ);
+          s.add(plates);
+        }
       }
     }
-    // 棚の下の作業台と樽
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(len - 0.6, 0.9, 0.5), std(0x2e1c10, 0.85));
-    bench.position.set(cx - 0.2, 0.45, shelfZ + 0.05);
-    s.add(bench);
+    // 樽台の上：籠
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.18, 10), std(0x9a7a40, 0.9));
+    basket.position.set(-0.85, 1.24, shelfZ);
+    s.add(basket);
     // ランタン（揺らぐ灯り）：カウンター上に吊るす
     for (const x of [-3.4, -1.3, 0.8]) {
       const g = new THREE.Group();
@@ -1165,7 +1404,7 @@ export class TavernScene {
       this.lanterns.push({ light, glass: glassMat, base: 6, phase: x * 3.1 });
     }
     // 棚の奥の壁掛けランタン（奥行きが出るように暗めに）
-    for (const x of [-4.2, 1.2]) {
+    for (const x of [-4.2]) {
       const glassMat = new THREE.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 1.8 });
       const glass = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.12), glassMat);
       glass.position.set(x, 2.95, -7.1);
@@ -1689,6 +1928,11 @@ export class TavernScene {
       if (l.light) l.light.intensity = l.base * f;
       l.glass.emissiveIntensity = 2 * f;
     }
+    this.flames.forEach((f, i) => {
+      const k = 0.8 + Math.abs(Math.sin(t * (6 + i) + i * 1.7)) * 0.35 + Math.sin(t * 17 + i) * 0.06;
+      f.scale.set(1, k, 1);
+      f.position.y = (f.userData.baseH as number) * (0.85 + k * 0.15);
+    });
     this.patronSprites.forEach((sp, i) => {
       const blinking = now > this.blinkAt[i];
       if (blinking && now > this.blinkAt[i] + 160) this.blinkAt[i] = now + 1500 + Math.random() * 3500;
