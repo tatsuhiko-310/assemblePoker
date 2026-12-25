@@ -538,13 +538,13 @@ export class TavernScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.25;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     root.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'stage-canvas';
-    this.scene.background = new THREE.Color(0x0b0806);
-    this.scene.fog = new THREE.Fog(0x0b0806, 6, 15);
+    this.scene.background = new THREE.Color(0x2a1c12);
+    this.scene.fog = new THREE.Fog(0x2a1c12, 12, 26);
     this.buildRoom();
     this.buildTable();
     this.buildCounter();
@@ -607,9 +607,10 @@ export class TavernScene {
   // ---------- 部屋と家具 ----------
   private buildRoom() {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0x8a6a50, 0x120c08, 0.55));
-    s.add(new THREE.AmbientLight(0x3a2a20, 0.5));
-    const spot = new THREE.SpotLight(0xffe2b0, 26, 7, 0.78, 0.55, 1.4);
+    // 店全体を暖色で明るく：天井側は灯りの色、床側は木の照り返し
+    s.add(new THREE.HemisphereLight(0xffd6a0, 0x5a3820, 1.35));
+    s.add(new THREE.AmbientLight(0x7a5838, 0.9));
+    const spot = new THREE.SpotLight(0xffe2b0, 12, 7, 0.78, 0.55, 1.4);
     spot.position.set(0.15, 3.1, 0.25);
     spot.target.position.set(0, TABLE_Y, -0.1);
     spot.castShadow = true;
@@ -655,7 +656,7 @@ export class TavernScene {
       }
       noise(c, w, h, 0.1, 12000);
     }, [6, 2]);
-    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0x9a8a80 });
+    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0xe0d0c0 });
     const plank = canvasTex(256, 256, (c, w, h) => {
       for (let i = 0; i < 8; i++) {
         c.fillStyle = ['#3a2416', '#331f13', '#3f2818'][i % 3];
@@ -680,14 +681,23 @@ export class TavernScene {
     wall(11, 3.6, plankMat, -1.2, 3.2, Math.PI);
     wall(10.4, 3.6, plankMat, 4.2, -2.0, -Math.PI / 2);
     // 天井と梁
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x140c07, 1));
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x4a301c, 1));
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set(-0.7, 3.6, -2.0);
     s.add(ceil);
     for (let x = -5; x <= 3.6; x += 1.4) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x2a1a0e, 0.8));
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x3e2614, 0.8));
       beam.position.set(x, 3.45, -2.0);
       s.add(beam);
+    }
+    // 部屋の左手と右手にも灯り（壁と奥を照らす）
+    for (const [x, y, z] of [[-4.2, 2.6, -1.0], [2.8, 2.6, -2.5], [-1.0, 2.9, 1.8]] as const) {
+      const l = new THREE.PointLight(0xffb060, 7, 9, 1.3);
+      l.position.set(x, y, z);
+      s.add(l);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffd090, emissive: 0xffa040, emissiveIntensity: 2 }));
+      bulb.position.set(x, y, z);
+      s.add(bulb);
     }
     // 北の壁の看板
     const signFace = new THREE.MeshStandardMaterial({
@@ -799,6 +809,7 @@ export class TavernScene {
           noise(ctx, w, h, 0.06, 40000);
         }),
         roughness: 0.55,
+        color: 0xb8a490,
       }),
     );
     felt.scale.set(RX, 1, RZ);
@@ -911,10 +922,10 @@ export class TavernScene {
       chain.position.y = 0.75;
       g.add(glass, capT, capB, chain);
       g.position.set(x, 2.2, COUNTER_Z - 0.3);
-      const light = new THREE.PointLight(0xffa850, 6, 7, 1.5);
+      const light = new THREE.PointLight(0xffa850, 10, 9, 1.4);
       light.position.set(x, 2.05, COUNTER_Z + 0.2);
       s.add(g, light);
-      this.lanterns.push({ light, glass: glassMat, base: 6, phase: x * 3.1 });
+      this.lanterns.push({ light, glass: glassMat, base: 10, phase: x * 3.1 });
     }
     // 棚の奥の壁掛けランタン（奥行きが出るように暗めに）
     for (const x of [-4.2, 1.2]) {
@@ -925,7 +936,7 @@ export class TavernScene {
       this.lanterns.push({ light: null as unknown as THREE.PointLight, glass: glassMat, base: 0, phase: x * 2.3 });
     }
     // カウンターと客を照らす明かり（影なし）
-    const barLight = new THREE.SpotLight(0xffd8a0, 14, 8, 0.75, 0.6, 1.2);
+    const barLight = new THREE.SpotLight(0xffd8a0, 20, 10, 0.8, 0.6, 1.1);
     barLight.position.set(-0.7, 3.3, -2.4);
     barLight.target.position.set(-0.9, 0.9, -4.6);
     s.add(barLight, barLight.target);
@@ -1212,7 +1223,7 @@ export class TavernScene {
   }
 
   private pulseLight() {
-    this.tween(performance.now(), 500, (k) => (this.spot.intensity = 26 + Math.sin(k * Math.PI) * 18));
+    this.tween(performance.now(), 500, (k) => (this.spot.intensity = 12 + Math.sin(k * Math.PI) * 12));
   }
 
   // ---------- 視線の操作 ----------
