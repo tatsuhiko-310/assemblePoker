@@ -167,7 +167,7 @@ function slider(key: keyof Tuning, label: string, value: number, attr: string, d
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TUNING_LABELS: [keyof Tuning, string, ((v: number) => string)?][] = [
-  ['startingChips', '初期チップ'],
+  ['startingChips', '初期ゴールド'],
   ['anteBase', 'アンティ初期値'],
   ['anteInterval', '何ハンドで倍'],
   ['drinkMult', '酒代（アンティ比）', (v) => `×${v}`],
@@ -218,7 +218,7 @@ function rulesBlock(): string {
     <p><b>場の6枚の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
     <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた2枚はめくらない。</p>
     <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。誰が何を知っているかは毎ハンド入れ替わる。酒代はポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
-    <p>アンティは一定ハンドごとに倍になる。チップが尽きたら脱落、最後の1人が勝ち。</p>
+    <p>アンティは一定ハンドごとに倍になる。ゴールドが尽きたら脱落、最後の1人が勝ち。</p>
   </details>`;
 }
 
@@ -393,7 +393,7 @@ function renderTavern(r: RoomView): string {
     .join('');
   const hint = g.myHint
     ? `<blockquote class="hint ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</blockquote>`
-    : `<div class="hint none">${canBuy ? 'ボスについて何か聞けるかもしれない' : me.drank == null && g.phase === 'bet' && !me.folded && !me.out ? 'チップが足りないと奢れない' : ''}</div>`;
+    : `<div class="hint none">${canBuy ? 'ボスについて何か聞けるかもしれない' : me.drank == null && g.phase === 'bet' && !me.folded && !me.out ? 'ゴールドが足りないと奢れない' : ''}</div>`;
   return `<section class="tavern">
     <div class="tlabel">酒場<span class="dim">　一杯 <b class="num">${g.drinkPrice}</b>（ポットに入らない）</span></div>
     <div class="patrons">${pats}</div>
@@ -496,7 +496,7 @@ function renderResultSheet(g: TableView): string {
   const enter = prev?.game?.phase !== 'end' || prev.game.handNo !== g.handNo;
   return `<div class="sheet ${enter ? 'enter' : ''}">
     <div class="sheet-head">${head}</div>
-    ${r.F != null ? `<div class="dim small">場の合計 <b class="num">${r.F}</b>${r.vanished ? `　消えたチップ <b class="num bad">${r.vanished}</b>` : ''}</div>` : ''}
+    ${r.F != null ? `<div class="dim small">場の合計 <b class="num">${r.F}</b>${r.vanished ? `　消えたゴールド <b class="num bad">${r.vanished}</b>` : ''}</div>` : ''}
     ${pots}
     <div class="mine-delta ${mine > 0 ? 'good' : mine < 0 ? 'bad' : ''}">このハンドの収支 <b class="num">${mine > 0 ? '+' : ''}${mine}</b></div>
   </div>`;
@@ -510,7 +510,7 @@ function renderOver(r: RoomView): string {
   const start = g.tuning.startingChips * g.players.length;
   return `<div class="over ${prev?.game?.phase !== 'over' ? 'enter' : ''}">
     <div class="over-head ${g.winner === you ? 'win' : ''}">${head}</div>
-    <div class="dim">${g.draw ? '全員のチップが同時に尽きた' : `${g.handNo} ハンドで決着`}</div>
+    <div class="dim">${g.draw ? '全員のゴールドが同時に尽きた' : `${g.handNo} ハンドで決着`}</div>
     <ol class="ranking">${order.map((i) => `<li class="${i === g.winner ? 'top' : ''}"><span>${esc(g.players[i].name)}${i === you ? '（あなた）' : ''}</span><span class="num">${g.players[i].chips}</span></li>`).join('')}</ol>
     <div class="stats">
       <div><span class="dim">ポットごと消えた</span><b class="num">${g.stats.vanished}</b></div>

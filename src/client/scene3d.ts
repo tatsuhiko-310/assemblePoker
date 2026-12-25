@@ -4,6 +4,7 @@
 // 人物だけがドット絵の板ポリで、ほかはすべて 3D。
 // 数字や操作は HUD（HTML）に任せ、ここは見た目と演出だけを受け持つ。
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
 import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
@@ -13,8 +14,6 @@ const RX = 1.55;
 const RZ = 0.95;
 const CARD_W = 0.13;
 const CARD_H = 0.18;
-const CHIP_R = 0.03;
-const CHIP_H = 0.0075;
 /** 卓を見るときと、カウンターを見るときのカメラの注視点 */
 const LOOK_TABLE = new THREE.Vector3(0, 0.66, -0.1);
 const LOOK_COUNTER = new THREE.Vector3(-0.7, 1.35, -4.2);
@@ -174,98 +173,129 @@ function backTex(boss: boolean): THREE.CanvasTexture {
   });
 }
 
-const CHIP_COLORS: Record<number, [string, string]> = {
-  100: ['#1d1d24', '#e9e4d8'],
-  25: ['#1f6b5c', '#eee8da'],
-  5: ['#a12d2d', '#f1ebdd'],
-  1: ['#e7e1d2', '#25304a'],
-};
-const chipMats = new Map<number, THREE.Material[]>();
-function chipMaterials(den: number): THREE.Material[] {
-  let m = chipMats.get(den);
-  if (m) return m;
-  const [base, stripe] = CHIP_COLORS[den];
+// ---------- 小道具：金貨（1枚＝1ゴールド） ----------
+const COIN_R = 0.021;
+const COIN_H = 0.0042;
+/** 1山の枚数 */
+const COIN_STACK = 20;
+let coinMatsCache: THREE.MeshStandardMaterial[] | null = null;
+function coinMaterials(): THREE.MeshStandardMaterial[] {
+  if (coinMatsCache) return coinMatsCache;
+  // 縁：ぎざぎざの刻み
   const side = canvasTex(256, 16, (ctx, w, h) => {
-    ctx.fillStyle = base;
+    ctx.fillStyle = '#c8962e';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = stripe;
-    for (let i = 0; i < 8; i++) ctx.fillRect(i * 32 + 6, 0, 12, h);
+    for (let i = 0; i < 64; i++) {
+      ctx.fillStyle = i % 2 ? '#f2cf6a' : '#8a5e16';
+      ctx.fillRect(i * 4, 0, 2, h);
+    }
   });
-  const top = canvasTex(128, 128, (ctx, w) => {
+  // 面：縁取りと王冠の刻印（明暗で浮き彫りに見せる）
+  const face = canvasTex(256, 256, (ctx, w) => {
     const c = w / 2;
-    ctx.fillStyle = base;
+    const g = ctx.createRadialGradient(c * 0.7, c * 0.6, 10, c, c, c);
+    g.addColorStop(0, '#ffe58a');
+    g.addColorStop(0.6, '#e0ad3c');
+    g.addColorStop(1, '#a8761e');
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(c, c, c, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = stripe;
     ctx.lineWidth = 10;
-    ctx.setLineDash([14, 14]);
+    ctx.strokeStyle = '#8a5e16';
     ctx.beginPath();
-    ctx.arc(c, c, c - 8, 0, Math.PI * 2);
+    ctx.arc(c, c, c - 14, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffe9a0';
     ctx.beginPath();
-    ctx.arc(c, c, c * 0.55, 0, Math.PI * 2);
+    ctx.arc(c, c, c - 22, 0, Math.PI * 2);
     ctx.stroke();
-  });
-  const sideM = new THREE.MeshStandardMaterial({ map: side, roughness: 0.45, metalness: 0.05 });
-  const topM = new THREE.MeshStandardMaterial({ map: top, roughness: 0.4, metalness: 0.05 });
-  m = [sideM, topM, topM];
-  chipMats.set(den, m);
-  return m;
-}
-const chipGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 28);
-
-/** 金額をチップの山に分ける（100・25・5・1） */
-function chipStacks(amount: number): number[][] {
-  const stacks: number[][] = [];
-  let a = Math.max(0, Math.floor(amount));
-  for (const den of [100, 25, 5, 1]) {
-    let n = Math.floor(a / den);
-    a -= n * den;
-    while (n > 0) {
-      const k = Math.min(n, 20);
-      stacks.push(Array(k).fill(den));
-      n -= k;
+    // 縁の点々
+    ctx.fillStyle = '#8a5e16';
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * (c - 34), c + Math.sin(a) * (c - 34), 3.5, 0, Math.PI * 2);
+      ctx.fill();
     }
+    // 王冠
+    const crown = (dx: number, dy: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(c - 52 + dx, c + 30 + dy);
+      ctx.lineTo(c - 58 + dx, c - 28 + dy);
+      ctx.lineTo(c - 28 + dx, c + dy);
+      ctx.lineTo(c + dx, c - 42 + dy);
+      ctx.lineTo(c + 28 + dx, c + dy);
+      ctx.lineTo(c + 58 + dx, c - 28 + dy);
+      ctx.lineTo(c + 52 + dx, c + 30 + dy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(c - 54 + dx, c + 38 + dy, 108, 14);
+    };
+    crown(3, 3, '#7a5012');
+    crown(0, 0, '#f6d270');
+    noise(ctx, w, w, 0.05, 3000);
+  });
+  const opts = { metalness: 0.85, roughness: 0.32, color: 0xffffff, emissive: 0x3a2200, emissiveIntensity: 0.35 };
+  const sideM = new THREE.MeshStandardMaterial({ ...opts, map: side });
+  const faceM = new THREE.MeshStandardMaterial({ ...opts, map: face });
+  coinMatsCache = [sideM, faceM, faceM];
+  return coinMatsCache;
+}
+const coinGeo = new THREE.CylinderGeometry(COIN_R, COIN_R, COIN_H, 24);
+
+/** 山を置く位置：中心から六角形の渦巻きに並べる */
+const STACK_SPACING = COIN_R * 2.15;
+const STACK_OFFSETS: [number, number][] = (() => {
+  const out: [number, number][] = [[0, 0]];
+  const dirs = [[1, 0], [0.5, 0.866], [-0.5, 0.866], [-1, 0], [-0.5, -0.866], [0.5, -0.866]];
+  for (let ring = 1; out.length < 80; ring++) {
+    let x = dirs[4][0] * ring;
+    let z = dirs[4][1] * ring;
+    for (let d = 0; d < 6; d++)
+      for (let k = 0; k < ring; k++) {
+        out.push([x * STACK_SPACING, z * STACK_SPACING]);
+        x += dirs[d][0];
+        z += dirs[d][1];
+      }
   }
-  return stacks;
-}
+  return out;
+})();
 
-const STACK_OFFSETS = [
-  [0, 0],
-  [0.066, 0],
-  [0.033, 0.058],
-  [-0.033, 0.058],
-  [-0.066, 0],
-  [-0.033, -0.058],
-  [0.033, -0.058],
-  [0.099, 0.058],
-  [-0.099, 0.058],
-  [0.132, 0],
-];
-
+const tmpObj = new THREE.Object3D();
+/** 金貨を amount 枚置く。scatter はポット用で、低い山を崩して散らす */
 function buildChips(group: THREE.Group, amount: number, scatter = false) {
+  for (const c of group.children) (c as THREE.InstancedMesh).dispose?.();
   group.clear();
-  const stacks = chipStacks(amount);
-  stacks.slice(0, STACK_OFFSETS.length).forEach((s, si) => {
-    let [ox, oz] = STACK_OFFSETS[si];
+  const n = Math.max(0, Math.floor(amount));
+  if (n === 0) return;
+  const per = scatter ? 6 : COIN_STACK;
+  const mesh = new THREE.InstancedMesh(coinGeo, coinMaterials(), n);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  let seed = n * 7919 + (scatter ? 13 : 0);
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < n; i++) {
+    const si = Math.floor(i / per);
+    const k = i % per;
+    let [ox, oz] = STACK_OFFSETS[si % STACK_OFFSETS.length];
+    const layer = Math.floor(si / STACK_OFFSETS.length);
     if (scatter) {
-      const a = si * 2.4;
-      const r = 0.03 + si * 0.017;
-      ox = Math.cos(a) * r;
-      oz = Math.sin(a) * r;
+      ox *= 1.25;
+      oz *= 1.25;
     }
-    s.forEach((den, k) => {
-      const m = new THREE.Mesh(chipGeo, chipMaterials(den));
-      m.position.set(ox + (Math.random() - 0.5) * 0.003, CHIP_H / 2 + k * CHIP_H, oz + (Math.random() - 0.5) * 0.003);
-      m.rotation.y = Math.random() * Math.PI;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      group.add(m);
-    });
-  });
+    const top = k === per - 1 || i === n - 1;
+    tmpObj.position.set(ox + (rnd() - 0.5) * 0.004, COIN_H / 2 + (k + layer * per) * COIN_H, oz + (rnd() - 0.5) * 0.004);
+    // 崩れた山の一番上は少し傾ける
+    tmpObj.rotation.set(scatter && top ? (rnd() - 0.5) * 0.5 : 0, rnd() * Math.PI * 2, scatter && top ? (rnd() - 0.5) * 0.5 : 0);
+    tmpObj.updateMatrix();
+    mesh.setMatrixAt(i, tmpObj.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.userData.total = n;
+  group.add(mesh);
 }
 
 // ---------- 小道具：カード ----------
@@ -543,6 +573,14 @@ export class TavernScene {
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 金貨の照り返し用の環境（金貨だけに使う）
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    for (const m of coinMaterials()) {
+      m.envMap = env;
+      m.envMapIntensity = 0.55;
+    }
     root.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'stage-canvas';
     this.scene.background = new THREE.Color(0x160a06);
@@ -1219,7 +1257,11 @@ export class TavernScene {
     this.tween(now + 200, 1400, (k) => {
       this.pot.position.y = y0 - k * 0.05;
       this.pot.scale.setScalar(1 - k * 0.6);
-      this.pot.children.forEach((c) => ((c as THREE.Mesh).visible = Math.random() > k));
+      // 金貨が少しずつ消えていく
+      for (const c of this.pot.children) {
+        const im = c as THREE.InstancedMesh;
+        if (im.isInstancedMesh) im.count = Math.floor(im.userData.total * (1 - k));
+      }
     }, () => {
       buildChips(this.pot, 0);
       this.pot.position.y = y0;

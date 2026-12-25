@@ -146,7 +146,7 @@ export class Table {
       seq: 0,
     };
     const t = new Table(s);
-    t.log('対戦開始。チップが尽きた人から抜けていく。', 'hl');
+    t.log('対戦開始。ゴールドが尽きた人から抜けていく。', 'hl');
     t.startHand();
     return t;
   }
@@ -375,7 +375,7 @@ export class Table {
     if (p.drank !== null) return '酒はハンド中に一杯までです';
     if (!(patron >= 0 && patron < s.patrons.length)) return 'その客はいません';
     const price = this.drinkPrice;
-    if (p.chips <= price) return 'チップが足りません';
+    if (p.chips <= price) return 'ゴールドが足りません';
     p.chips -= price; // ポットには入らず卓から消える
     p.drank = patron;
     s.stats.drinks += price;
@@ -427,7 +427,7 @@ export class Table {
         this.log(`${s.players[alive[0]].name}の勝ち。`, 'good');
       } else {
         s.draw = true;
-        this.log('全員のチップが同時に尽きた。引き分け。', 'bad');
+        this.log('全員のゴールドが同時に尽きた。引き分け。', 'bad');
       }
       this.touch();
       return true;
