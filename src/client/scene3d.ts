@@ -8,6 +8,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
 import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
+import { PixelPass } from './pixelpass';
 
 const TABLE_Y = 0.76;
 const RX = 1.55;
@@ -27,22 +28,50 @@ const COUNTER_X1 = 1.75;
 const STOOL_SEAT = 0.6;
 
 // ---------- 小道具：テクスチャ ----------
+const PIXEL_FLAT = true;
 type Painter = (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
-const painted: { canvas: HTMLCanvasElement; paint: Painter; tex: THREE.CanvasTexture }[] = [];
+const painted: { canvas: HTMLCanvasElement; small: HTMLCanvasElement; paint: Painter; tex: THREE.CanvasTexture }[] = [];
+
+/** 描いた絵を粗いドットに落とす：縮小して色数を減らし、半透明をなくす */
+function pixelate(src: HTMLCanvasElement, dst: HTMLCanvasElement) {
+  const ctx = dst.getContext('2d', { willReadFrequently: true })!;
+  ctx.clearRect(0, 0, dst.width, dst.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'medium';
+  ctx.drawImage(src, 0, 0, dst.width, dst.height);
+  const img = ctx.getImageData(0, 0, dst.width, dst.height);
+  const d = img.data;
+  const q = 255 / 15;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = Math.round(d[i] / q) * q;
+    d[i + 1] = Math.round(d[i + 1] / q) * q;
+    d[i + 2] = Math.round(d[i + 2] / q) * q;
+    d[i + 3] = d[i + 3] < 110 ? 0 : 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 function canvasTex(w: number, h: number, paint: Painter, repeat?: [number, number]): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   paint(canvas.getContext('2d')!, w, h);
-  const tex = new THREE.CanvasTexture(canvas);
+  // ドット絵風に：大きい絵ほど粗く（1ドット＝元の4〜6ピクセル）
+  const px = w >= 1024 ? 6 : 4;
+  const small = document.createElement('canvas');
+  small.width = Math.max(1, Math.round(w / px));
+  small.height = Math.max(1, Math.round(h / px));
+  pixelate(canvas, small);
+  const tex = new THREE.CanvasTexture(small);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
   if (repeat) {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(...repeat);
   }
-  painted.push({ canvas, paint, tex });
+  painted.push({ canvas, small, paint, tex });
   return tex;
 }
 
@@ -52,11 +81,14 @@ function repaintAll() {
     const ctx = p.canvas.getContext('2d')!;
     ctx.clearRect(0, 0, p.canvas.width, p.canvas.height);
     p.paint(ctx, p.canvas.width, p.canvas.height);
+    pixelate(p.canvas, p.small);
     p.tex.needsUpdate = true;
   }
 }
 
+/** ざらつき。ドット絵風では平らな色面にしたいので描かない（引数は残す） */
 function noise(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number, n = 9000) {
+  if (PIXEL_FLAT) return;
   for (let i = 0; i < n; i++) {
     const v = Math.random();
     ctx.fillStyle = v > 0.5 ? `rgba(255,255,255,${alpha * Math.random()})` : `rgba(0,0,0,${alpha * Math.random()})`;
@@ -179,9 +211,10 @@ function backTex(boss: boolean): THREE.CanvasTexture {
     ctx.fill();
     ctx.save();
     ctx.clip();
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 2;
-    for (let i = -h; i < w + h; i += 22) {
+    // ドットに落としても潰れないよう、格子は地の色に近い色で太く粗く（遠目にちらつかない）
+    ctx.strokeStyle = boss ? '#5a2620' : '#2b3a66';
+    ctx.lineWidth = 7;
+    for (let i = -h; i < w + h; i += 52) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i + h, h);
@@ -197,7 +230,7 @@ function backTex(boss: boolean): THREE.CanvasTexture {
     ctx.ellipse(w / 2, h / 2, 62, 92, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = line;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 8;
     ctx.stroke();
     ctx.beginPath();
     ctx.ellipse(w / 2, h / 2, 44, 70, 0, 0, Math.PI * 2);
@@ -694,17 +727,19 @@ export class TavernScene {
   private raycaster = new THREE.Raycaster();
   private anchors = new Map<string, THREE.Vector3>();
   private disposed = false;
+  private pixel: PixelPass;
 
   constructor(root: HTMLElement, hooks: SceneHooks = {}) {
     this.root = root;
     this.hooks = hooks;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // ドット絵風：アンチエイリアスなしの低い解像度で描き、拡大はぼかさない
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.pixel = new PixelPass(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     // 金貨の照り返し用の環境（金貨だけに使う）
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -773,6 +808,7 @@ export class TavernScene {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
+    this.pixel.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -1557,7 +1593,7 @@ export class TavernScene {
   private resize() {
     const w = this.root.clientWidth || 1;
     const h = this.root.clientHeight || 1;
-    this.renderer.setSize(w, h, false);
+    this.pixel.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -1639,7 +1675,7 @@ export class TavernScene {
       sp.mesh.rotation.y = Math.atan2(this.camera.position.x - sp.mesh.position.x, this.camera.position.z - sp.mesh.position.z);
     }
     if (this.turnRing.visible) (this.turnRing.material as THREE.MeshBasicMaterial).opacity = 0.45 + Math.sin(t * 4) * 0.35;
-    this.renderer.render(this.scene, this.camera);
+    this.pixel.render(this.scene, this.camera);
     this.placeOverlay();
   }
 
