@@ -182,6 +182,7 @@ const TUNING_LABELS: [keyof Tuning, string, ((v: number) => string)?][] = [
   ['anteBase', 'アンティ初期値'],
   ['anteInterval', '何ハンドで倍'],
   ['drinkPrice', '酒代', (v) => `${v}G`],
+  ['lives', '残機', (v) => `${v}機`],
 ];
 
 // ---------- タイトル ----------
@@ -229,7 +230,8 @@ function rulesBlock(): string {
     <p><b>場の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
     <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた札はめくらない。</p>
     <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎ハンド入れ替わる。酒代は一杯5ゴールド（設定で変更可）で、ポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
-    <p>アンティは一定ハンドごとに倍になる。ゴールドが尽きたら脱落、最後の1人が勝ち。</p>
+    <p>残機は3（設定で変更可）。ショーダウンまで残って場の合計に届かないと、残機を1つ失う（降りれば失わない）。残機がなくなると、持っているゴールドごと脱落する。残機は全員に見えるので、残り少ない相手は強く張られると降りにくい。</p>
+    <p>アンティは一定ハンドごとに倍になる。ゴールドか残機が尽きたら脱落、最後の1人が勝ち。残り全員が同時に尽きたら、その中でゴールドの多い人が勝ち残る。</p>
   </details>`;
 }
 
@@ -290,6 +292,16 @@ function seatOrder(g: TableView): number[] {
   return out;
 }
 
+/** 残機の表示（♥が残り、♡が失った分）。失った直後のハートは揺らす */
+function livesTag(g: TableView, i: number): string {
+  const p = g.players[i];
+  const max = Math.max(g.tuning.lives ?? 3, p.lives);
+  if (p.out && p.lives > 0) return '';
+  const justLost = g.phase === 'end' && g.result?.lostLife?.includes(i);
+  const hearts = Array.from({ length: max }, (_, k) => `<i class="${k < p.lives ? 'on' : 'off'} ${justLost && k === p.lives ? 'lost' : ''}">${k < p.lives ? '♥' : '♡'}</i>`).join('');
+  return `<span class="lives" title="残機 ${p.lives}">${hearts}</span>`;
+}
+
 function outcomeLabel(g: TableView, i: number): string {
   const p = g.players[i];
   const r = g.result;
@@ -345,7 +357,7 @@ function renderSeat(r: RoomView, i: number): string {
   const cls = ['seat', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
   return `<div class="${cls}" data-seat="${i}">
     ${g.button === i ? '<span class="dealer" title="ボタン">B</span>' : ''}
-    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
+    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}${livesTag(g, i)}</div>
     <div class="chips num">${p.chips}</div>
     <div class="mini">${showHand ? hand!.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('') : p.out ? '' : '<span class="mc back"></span><span class="mc back"></span>'}</div>
     <div class="state">${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}${outcomeLabel(g, i)}</div>
@@ -437,7 +449,7 @@ function renderMe(r: RoomView): string {
   return `<section class="me ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
     <div class="hand">${hand.length ? hand.map((v) => card(v, 'adv', prev?.game?.handNo !== g.handNo ? 'deal' : '')).join('') : card(null, 'back') + card(null, 'back')}</div>
     <div class="info">
-      <div class="who">${esc(me.name)}${g.button === you ? '<span class="dealer">B</span>' : ''}</div>
+      <div class="who">${esc(me.name)}${g.button === you ? '<span class="dealer">B</span>' : ''}${livesTag(g, you)}</div>
       <div class="chips num">${me.chips}</div>
       <div class="state">${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}${outcomeLabel(g, you)}</div>
       ${risk}
@@ -519,8 +531,18 @@ function renderResultSheet(g: TableView): string {
     <div class="sheet-head">${head}</div>
     ${r.F != null ? `<div class="dim small">場の合計 <b class="num">${r.F}</b>${r.vanished ? `　消えたゴールド <b class="num bad">${r.vanished}</b>` : ''}</div>` : ''}
     ${pots}
+    ${lostLine(g)}
     <div class="mine-delta ${mine > 0 ? 'good' : mine < 0 ? 'bad' : ''}">このハンドの収支 <b class="num">${mine > 0 ? '+' : ''}${mine}</b></div>
   </div>`;
+}
+
+/** このハンドで残機を失った人 */
+function lostLine(g: TableView): string {
+  const lost = g.result?.lostLife ?? [];
+  if (!lost.length) return '';
+  const you = g.you ?? 0;
+  const names = lost.map((i) => `${i === you ? 'あなた' : esc(g.players[i].name)}（残り${g.players[i].lives}）`).join('・');
+  return `<div class="lost-line ${lost.includes(you) ? 'bad' : ''}">残機を失った：${names}</div>`;
 }
 
 function renderOver(r: RoomView): string {
@@ -607,7 +629,7 @@ function seatTag(r: RoomView, i: number): string {
   const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
   const cls = ['tag3d', 'seat3d', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
   return `<div class="${cls}" data-anchor="seat-${i}">
-    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
+    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}${livesTag(g, i)}</div>
     <div class="line"><span class="chips num">${p.chips}</span>${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}</div>
     ${hand && hand.length ? `<div class="mini">${hand.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('')}</div>` : ''}
     <div class="state">${outcomeLabel(g, i)}</div>
@@ -687,7 +709,7 @@ function renderHud(r: RoomView): string {
       ${g.phase === 'end' ? renderResultSheet(g) : ''}
       ${hintLine}
       <div class="me3d ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${fellClass(g, you)}">
-        <span class="who">${esc(me.name)}</span>
+        <span class="who">${esc(me.name)}</span>${livesTag(g, you)}
         <span class="chips num">${me.chips}</span>
         ${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}
         ${outcomeLabel(g, you)}

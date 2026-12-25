@@ -8,6 +8,8 @@ export interface Tuning {
   anteInterval: number;
   /** 酒代（固定のゴールド） */
   drinkPrice: number;
+  /** 残機。ショーダウンで場に届かないたびに1つ減り、0で脱落 */
+  lives: number;
   /** CPU の強気度（0〜100） */
   aggression: number;
   /** 1手の持ち時間（秒）。オンラインのみ */
@@ -20,6 +22,7 @@ export const DEFAULT_TUNING: Tuning = {
   anteBase: 2,
   anteInterval: 5,
   drinkPrice: 5,
+  lives: 3,
   aggression: 50,
   actionSeconds: 30,
 };
@@ -30,6 +33,7 @@ export const TUNING_RANGE: Record<keyof Tuning, [number, number, number]> = {
   anteBase: [1, 20, 1],
   anteInterval: [2, 20, 1],
   drinkPrice: [0, 30, 1],
+  lives: [1, 5, 1],
   aggression: [0, 100, 5],
   actionSeconds: [10, 120, 5],
 };
