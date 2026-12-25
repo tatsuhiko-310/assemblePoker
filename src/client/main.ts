@@ -50,6 +50,12 @@ const save = (k: string, v: unknown) => {
   }
 };
 let tuning: Tuning = clampTuning(load('tuning', DEFAULT_TUNING));
+// 初期ゴールドの既定を 200 → 100 にした。既定のまま保存されていた値は新しい既定に移す
+if (load('tuningVer', { v: 1 }).v < 2) {
+  if (tuning.startingChips === 200) tuning = { ...tuning, startingChips: DEFAULT_TUNING.startingChips };
+  save('tuningVer', { v: 2 });
+  save('tuning', tuning);
+}
 let myName: string = load('profile', { name: '' }).name;
 dbg = load('debug', dbg);
 let use3d: boolean = load('view', { d3: true }).d3 && webglAvailable();

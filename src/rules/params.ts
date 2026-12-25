@@ -18,7 +18,7 @@ export interface Tuning {
 
 export const DEFAULT_TUNING: Tuning = {
   players: 3,
-  startingChips: 200,
+  startingChips: 100,
   anteBase: 2,
   anteInterval: 5,
   drinkPrice: 5,

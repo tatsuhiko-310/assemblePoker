@@ -47,7 +47,8 @@ it('仕様書の参考値と一致する', () => {
       else if (t.s.phase === 'end') t.nextHand(); else t.auto();
     }
     hands += t.s.handNo; lost = t.s.stats.vanished / (t.s.stats.vanished + t.s.stats.drinks + sum(t.s.players.map(p=>p.chips)));
-    vanishedFrac += t.s.stats.vanished / 600; drinkFrac += t.s.stats.drinks / 600;
+    const start = 3 * DEFAULT_TUNING.startingChips;
+    vanishedFrac += t.s.stats.vanished / start; drinkFrac += t.s.stats.drinks / start;
   }
   expect(hands / G).toBeGreaterThan(12);
   expect(hands / G).toBeLessThan(35);
