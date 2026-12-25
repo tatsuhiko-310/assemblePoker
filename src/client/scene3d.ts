@@ -1439,7 +1439,7 @@ export class TavernScene {
   // ---------- 座席の配置 ----------
   /** 相手の席の角度（左から右へ） */
   private seatAngles(n: number): number[] {
-    return ({ 1: [90], 2: [135, 45], 3: [148, 90, 32] } as Record<number, number[]>)[n] ?? [];
+    return ({ 1: [90], 2: [135, 45], 3: [148, 90, 32], 4: [147, 111, 69, 33] } as Record<number, number[]>)[n] ?? [];
   }
 
   /** 席 i の、卓の縁からの割合 k の位置 */
@@ -1479,8 +1479,11 @@ export class TavernScene {
         sp.mesh.position.set(p.x, 0.05, p.z);
         this.scene.add(sp.mesh);
         this.playerSprites.push(sp);
-        const ap = this.seatPoint(i, 0.86);
-        this.anchors.set(`seat-${i}`, new THREE.Vector3(ap.x, TABLE_Y + 0.08, ap.z));
+        // 5人卓では両端の名札を少し手前・低めに置き、隣の名札と重ならないように
+        const rel = (i - you + n) % n;
+        const outer = n >= 5 && (rel === 1 || rel === n - 1);
+        const ap = this.seatPoint(i, outer ? 0.66 : 0.86);
+        this.anchors.set(`seat-${i}`, new THREE.Vector3(ap.x, TABLE_Y + (outer ? 0.01 : 0.08), ap.z));
       } else this.playerSprites.push(null);
       this.seatCards.push([]);
     }

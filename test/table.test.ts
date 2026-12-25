@@ -41,7 +41,7 @@ describe('パラメータ', () => {
     expect(handsUntilIncrease(5, DEFAULT_TUNING)).toBe(1);
   });
   it('範囲外の値は丸める', () => {
-    expect(clampTuning({ players: 9, startingChips: -3 }).players).toBe(4);
+    expect(clampTuning({ players: 9, startingChips: -3 }).players).toBe(5);
     expect(clampTuning({ startingChips: -3 }).startingChips).toBe(50);
   });
 });
@@ -259,7 +259,7 @@ function simulate(n: number, seed: number) {
 }
 
 describe('対戦全体', () => {
-  it.each([2, 3, 4])('%i人で最後まで進み、チップは増えない', (n) => {
+  it.each([2, 3, 4, 5])('%i人で最後まで進み、チップは増えない', (n) => {
     for (let seed = 1; seed <= 6; seed++) {
       const t = simulate(n, seed * 101 + n);
       expect(t.s.phase).toBe('over');

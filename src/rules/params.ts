@@ -1,6 +1,6 @@
 // 調整できる数値はすべてここに集める（仕様書「調整用パラメータ」）。
 export interface Tuning {
-  /** 人数（2〜4）。ソロでは自分を含む人数 */
+  /** 人数（2〜5）。ソロでは自分を含む人数 */
   players: number;
   startingChips: number;
   anteBase: number;
@@ -25,7 +25,7 @@ export const DEFAULT_TUNING: Tuning = {
 };
 
 export const TUNING_RANGE: Record<keyof Tuning, [number, number, number]> = {
-  players: [2, 4, 1],
+  players: [2, 5, 1],
   startingChips: [50, 1000, 10],
   anteBase: [1, 20, 1],
   anteInterval: [2, 20, 1],

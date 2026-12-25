@@ -8,7 +8,7 @@ import { Table, type TableState } from './table';
 import { viewFor } from './view';
 
 export const CPU_NAMES = ['ならず者ガルド', '盗賊ミラ', '老戦士ボルグ', '見習い僧ノエ', '酔いどれ騎士', '黒衣の魔女'];
-export const MAX_SEATS = 4;
+export const MAX_SEATS = 5;
 
 interface MemberState extends Member {
   token: string | null;
