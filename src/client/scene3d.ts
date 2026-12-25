@@ -363,11 +363,15 @@ const backMat = { normal: null as THREE.Material | null, boss: null as THREE.Mat
 class Card3D {
   /** 置き場所（移動はこちら） */
   group = new THREE.Group();
+  /** 手前の縁を持ち上げて覗くための蝶番（奥の縁が軸） */
+  hinge = new THREE.Group();
   /** 裏返しと持ち上げ（演出はこちら） */
   pivot = new THREE.Group();
   front: THREE.Mesh;
   back: THREE.Mesh;
   faceUp = false;
+  /** 裏返す軸。自分の手札は前後（x）に返す：手前の縁を持ち上げて覗いたとき表が正立するように */
+  flipAxis: 'x' | 'z' = 'z';
   constructor(boss: boolean) {
     backMat.normal ??= new THREE.MeshStandardMaterial({ map: backTex(false), roughness: 0.6 });
     backMat.boss ??= new THREE.MeshStandardMaterial({ map: backTex(true), roughness: 0.6 });
@@ -381,13 +385,29 @@ class Card3D {
     this.front.castShadow = this.back.castShadow = true;
     this.front.receiveShadow = true;
     this.pivot.add(this.front, this.back);
-    this.group.add(this.pivot);
+    this.hinge.position.z = -CARD_H / 2;
+    this.pivot.position.z = CARD_H / 2;
+    this.hinge.add(this.pivot);
+    this.group.add(this.hinge);
     this.pivot.rotation.z = Math.PI; // 裏向き
   }
   setFace(kind: FaceKind, v: number) {
     const m = this.front.material as THREE.MeshStandardMaterial;
     m.map = faceTex(kind, v);
     m.needsUpdate = true;
+  }
+  useFrontFlip() {
+    this.flipAxis = 'x';
+    this.pivot.rotation.set(Math.PI, 0, 0);
+  }
+  /** 覗いている間、表を少し明るく（卓の灯りの陰になるので） */
+  setGlow(k: number) {
+    const m = this.front.material as THREE.MeshStandardMaterial;
+    if (k > 0 && m.emissiveMap !== m.map) {
+      m.emissiveMap = m.map;
+      m.needsUpdate = true;
+    }
+    m.emissive.setScalar(k);
   }
   setOpacity(o: number) {
     (this.front.material as THREE.MeshStandardMaterial).opacity = o;
@@ -616,6 +636,11 @@ export class TavernScene {
   lookTarget = 0;
   private yaw = 0;
   private drag: { x: number; y: number; look: number; yaw: number; moved: boolean } | null = null;
+  /** 自分の手札を覗いている（押している）か、と覗き具合 0〜1 */
+  private peeking = false;
+  private peekAmt = 0;
+  /** ショーダウンで自分の手札を表に返したか */
+  private myOpen = false;
   private hooks: SceneHooks;
   private raycaster = new THREE.Raycaster();
   private anchors = new Map<string, THREE.Vector3>();
@@ -1173,6 +1198,19 @@ export class TavernScene {
     g.players.forEach((p, i) => {
       const cards = this.seatCards[i];
       const visible = p.hand ?? (i !== you ? opts.peek?.[i] : null) ?? null;
+      if (i === you) {
+        // 自分の手札は伏せたまま。押している間だけ覗き、ショーダウンで表に返す
+        const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && !!g.result && g.result.foldWin == null);
+        const open = showdown && !p.folded && !p.out;
+        cards.forEach((c, k) => {
+          if (visible) c.setFace('adv', visible[k]);
+          if (open && !c.faceUp) this.flip(c, true, now + k * 120, 450);
+          c.group.visible = !p.out;
+        });
+        this.myOpen = open;
+        if (p.folded && last && !last.folded[i]) this.muck(cards, now);
+        return;
+      }
       cards.forEach((c, k) => {
         if (visible && !c.faceUp) {
           c.setFace('adv', visible[k]);
@@ -1256,6 +1294,8 @@ export class TavernScene {
           if (i === this.you) {
             to = new THREE.Vector3(-0.09 + k * 0.17, TABLE_Y + 0.004, 0.63);
             c.group.scale.setScalar(1.25);
+            c.useFrontFlip();
+            this.anchors.set('myhand', new THREE.Vector3(-0.005, TABLE_Y + 0.01, 0.63));
           } else {
             const base = this.seatPoint(i, 0.62);
             const side = new THREE.Vector3(-base.z, 0, base.x).normalize().multiplyScalar(0.075 * (k ? 1 : -1));
@@ -1270,6 +1310,8 @@ export class TavernScene {
       this.seatCards[i] = cards;
     });
     this.last = null;
+    this.myOpen = false;
+    this.peekAmt = 0;
   }
 
   /** 場の並びを詰め直す（伸びた直後の分 fresh 枚はスライドに任せる） */
@@ -1301,15 +1343,16 @@ export class TavernScene {
 
   private flip(c: Card3D, up: boolean, t0: number, dur: number, slam = false) {
     c.faceUp = up;
-    const from = c.pivot.rotation.z;
+    const ax = c.flipAxis;
+    const from = c.pivot.rotation[ax];
     const to = up ? 0 : Math.PI;
     this.tween(t0, dur, (k) => {
       const e = ease(k);
-      c.pivot.rotation.z = from + (to - from) * e;
+      c.pivot.rotation[ax] = from + (to - from) * e;
       c.pivot.position.y = Math.sin(k * Math.PI) * (slam ? 0.14 : 0.05);
     }, () => {
       c.pivot.position.y = 0;
-      c.pivot.rotation.z = to;
+      c.pivot.rotation[ax] = to;
       if (slam) this.pulseLight();
     });
   }
@@ -1383,9 +1426,15 @@ export class TavernScene {
     const el = this.renderer.domElement;
     el.style.touchAction = 'none';
     el.addEventListener('pointerdown', (e) => {
-      this.drag = { x: e.clientX, y: e.clientY, look: this.lookTarget, yaw: this.yaw, moved: false };
       el.setPointerCapture(e.pointerId);
+      // 自分の手札を押したら覗く（離すまで）
+      if (this.hitMyHand(e)) {
+        this.peeking = true;
+        return;
+      }
+      this.drag = { x: e.clientX, y: e.clientY, look: this.lookTarget, yaw: this.yaw, moved: false };
     });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointermove', (e) => {
       const d = this.drag;
       if (!d) return;
@@ -1397,6 +1446,7 @@ export class TavernScene {
       this.yaw = Math.max(-0.45, Math.min(0.45, d.yaw - dx / el.clientWidth));
     });
     const up = (e: PointerEvent) => {
+      this.peeking = false;
       const d = this.drag;
       this.drag = null;
       if (!d) return;
@@ -1413,6 +1463,21 @@ export class TavernScene {
       },
       { passive: false },
     );
+  }
+
+  /** HUD のボタンなどから覗く／やめる */
+  setPeek(on: boolean) {
+    this.peeking = on;
+  }
+
+  private hitMyHand(e: PointerEvent): boolean {
+    if (this.look > 0.4) return false;
+    const cards = this.seatCards[this.you];
+    if (!cards?.length || this.myOpen) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(v, this.camera);
+    return this.raycaster.intersectObjects(cards.filter((c) => c.group.visible).map((c) => c.group), true).length > 0;
   }
 
   private pick(e: PointerEvent) {
@@ -1434,9 +1499,12 @@ export class TavernScene {
     this.camera.updateProjectionMatrix();
   }
 
+  private lastFrame = 0;
   private frame() {
     const now = performance.now();
     const t = this.clock.getElapsedTime();
+    const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
+    this.lastFrame = now;
     // 演出
     this.tweens = this.tweens.filter((tw) => {
       if (now < tw.t0) return true;
@@ -1472,6 +1540,20 @@ export class TavernScene {
     const dir = target.sub(pos);
     dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
     this.camera.lookAt(pos.clone().add(dir));
+    // 自分の手札を覗く：手前の縁を持ち上げて表をこちらに向ける
+    const peekWant = this.peeking && !this.myOpen && this.look < 0.4 ? 1 : 0;
+    this.peekAmt += (peekWant - this.peekAmt) * Math.min(1, dt * 14);
+    if (this.peekAmt < 0.001) this.peekAmt = 0;
+    const mine = this.seatCards[this.you] ?? [];
+    mine.forEach((c, k) => {
+      const e = ease(Math.min(1, this.peekAmt));
+      c.hinge.rotation.x = -e * (0.98 - k * 0.06);
+      // 2枚は少し外へ開く
+      c.hinge.rotation.y = e * (k ? -0.1 : 0.1);
+      if (!c.faceUp) c.setGlow(e * 0.55);
+      else c.setGlow(0);
+    });
+    if (this.overlay) this.overlay.dataset.peek = this.peekAmt > 0.5 ? '1' : '';
     // ランタンの揺らぎと、人物のまばたき・身じろぎ
     for (const l of this.lanterns) {
       const f = 0.85 + Math.sin(t * 7 + l.phase) * 0.08 + Math.sin(t * 13.3 + l.phase * 2) * 0.07;
@@ -1518,7 +1600,8 @@ export class TavernScene {
       // 画面の端からはみ出さないように寄せる
       const half = el.offsetWidth / 2 + 6;
       const x = Math.min(w - half, Math.max(half, ((v.x + 1) / 2) * w));
-      el.style.transform = `translate(${x}px, ${((1 - v.y) / 2) * h}px) translate(-50%, ${below ? '0' : '-100%'})`;
+      const dy = below ? '0' : el.dataset.align === 'center' ? '-50%' : '-100%';
+      el.style.transform = `translate(${x}px, ${((1 - v.y) / 2) * h}px) translate(-50%, ${dy})`;
     });
   }
 }

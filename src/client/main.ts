@@ -666,6 +666,10 @@ function renderHud(r: RoomView): string {
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${boardTag(g)}
+    ${(() => {
+      const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && g.result?.foldWin == null);
+      return me.hand?.length && !me.out && !me.folded && !showdown ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : '';
+    })()}
     ${seatOrder(g).map((i) => seatTag(r, i)).join('')}
     ${g.patrons.map((_, k) => patronTag(r, k)).join('')}
     <button class="btn look-btn" data-act="look">${lookCounter ? '卓へ戻る' : 'カウンターを見る'}</button>
