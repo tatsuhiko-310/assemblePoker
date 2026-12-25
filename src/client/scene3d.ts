@@ -440,10 +440,11 @@ function pixelTex(w: number, h: number, paint: (c: CanvasRenderingContext2D) => 
 class CharSprite {
   mesh: THREE.Mesh;
   frames: THREE.CanvasTexture[];
-  private mat: THREE.MeshBasicMaterial;
+  private mat: THREE.MeshLambertMaterial;
   constructor(look: CharLook, height: number, tint = 0xffffff) {
     this.frames = [0, 1].map((f) => pixelTex(CHAR_W, CHAR_H, (c) => paintChar(c, look, f)));
-    this.mat = new THREE.MeshBasicMaterial({ map: this.frames[0], transparent: true, alphaTest: 0.5, color: tint });
+    // 店の灯りで陰影が付くように（暗がりでも顔が沈みすぎないよう少し自発光）
+    this.mat = new THREE.MeshLambertMaterial({ map: this.frames[0], emissiveMap: this.frames[0], emissive: 0xffffff, emissiveIntensity: 0.22, transparent: true, alphaTest: 0.5, color: tint, side: THREE.DoubleSide });
     const w = (height * CHAR_W) / CHAR_H;
     const geo = new THREE.PlaneGeometry(w, height);
     geo.translate(0, height / 2, 0); // 足元を原点に
@@ -452,6 +453,7 @@ class CharSprite {
   setFrame(f: number) {
     if (this.mat.map !== this.frames[f]) {
       this.mat.map = this.frames[f];
+      this.mat.emissiveMap = this.frames[f];
       this.mat.needsUpdate = true;
     }
   }
@@ -538,13 +540,14 @@ export class TavernScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.25;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     root.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'stage-canvas';
-    this.scene.background = new THREE.Color(0x2a1c12);
-    this.scene.fog = new THREE.Fog(0x2a1c12, 12, 26);
+    this.scene.background = new THREE.Color(0x160a06);
+    // 煙った空気：遠くほど赤茶に霞む
+    this.scene.fog = new THREE.Fog(0x220e08, 3.5, 13);
     this.buildRoom();
     this.buildTable();
     this.buildCounter();
@@ -608,9 +611,10 @@ export class TavernScene {
   private buildRoom() {
     const s = this.scene;
     // 店全体を暖色で明るく：天井側は灯りの色、床側は木の照り返し
-    s.add(new THREE.HemisphereLight(0xffd6a0, 0x5a3820, 1.35));
-    s.add(new THREE.AmbientLight(0x7a5838, 0.9));
-    const spot = new THREE.SpotLight(0xffe2b0, 12, 7, 0.78, 0.55, 1.4);
+    s.add(new THREE.HemisphereLight(0xffa868, 0x2a1008, 0.4));
+    s.add(new THREE.AmbientLight(0x4a2416, 0.45));
+    // 卓の真上の吊りランプ：卓に琥珀色の光だまりを作る
+    const spot = new THREE.SpotLight(0xffbe78, 34, 7, 0.55, 0.85, 1.3);
     spot.position.set(0.15, 3.1, 0.25);
     spot.target.position.set(0, TABLE_Y, -0.1);
     spot.castShadow = true;
@@ -656,7 +660,7 @@ export class TavernScene {
       }
       noise(c, w, h, 0.1, 12000);
     }, [6, 2]);
-    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0xe0d0c0 });
+    const brickMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95, color: 0x7a5a50 });
     const plank = canvasTex(256, 256, (c, w, h) => {
       for (let i = 0; i < 8; i++) {
         c.fillStyle = ['#3a2416', '#331f13', '#3f2818'][i % 3];
@@ -681,24 +685,31 @@ export class TavernScene {
     wall(11, 3.6, plankMat, -1.2, 3.2, Math.PI);
     wall(10.4, 3.6, plankMat, 4.2, -2.0, -Math.PI / 2);
     // 天井と梁
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x4a301c, 1));
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(11, 10.6), std(0x24140a, 1));
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set(-0.7, 3.6, -2.0);
     s.add(ceil);
     for (let x = -5; x <= 3.6; x += 1.4) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x3e2614, 0.8));
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 10.4), std(0x2a180c, 0.8));
       beam.position.set(x, 3.45, -2.0);
       s.add(beam);
     }
-    // 部屋の左手と右手にも灯り（壁と奥を照らす）
-    for (const [x, y, z] of [[-4.2, 2.6, -1.0], [2.8, 2.6, -2.5], [-1.0, 2.9, 1.8]] as const) {
-      const l = new THREE.PointLight(0xffb060, 7, 9, 1.3);
+    // 壁の赤い差し色の灯り（左手・右手・奥）
+    for (const [x, y, z, c] of [[-5.4, 2.2, -2.4, 0xff2a18], [4.0, 2.2, -3.6, 0xff3a20], [-2.6, 3.0, -7.0, 0xff3018], [1.5, 1.9, 3.0, 0xff5a28]] as const) {
+      const l = new THREE.PointLight(c, 3.5, 5, 1.5);
       l.position.set(x, y, z);
       s.add(l);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffd090, emissive: 0xffa040, emissiveIntensity: 2 }));
-      bulb.position.set(x, y, z);
-      s.add(bulb);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.12), new THREE.MeshStandardMaterial({ color: 0xff6040, emissive: c, emissiveIntensity: 3 }));
+      lamp.position.set(x, y, z);
+      s.add(lamp);
     }
+    // 酒棚の上のネオン管（琥珀色）
+    const neon = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.04, 0.04), new THREE.MeshStandardMaterial({ color: 0xffb060, emissive: 0xff8a30, emissiveIntensity: 4 }));
+    neon.position.set(-1.6, 3.15, -7.1);
+    s.add(neon);
+    const neonLight = new THREE.PointLight(0xff8a30, 4, 5, 1.5);
+    neonLight.position.set(-1.6, 3.0, -6.8);
+    s.add(neonLight);
     // 北の壁の看板
     const signFace = new THREE.MeshStandardMaterial({
       map: canvasTex(512, 160, (c, w, h) => {
@@ -809,7 +820,7 @@ export class TavernScene {
           noise(ctx, w, h, 0.06, 40000);
         }),
         roughness: 0.55,
-        color: 0xb8a490,
+        color: 0xc8a888,
       }),
     );
     felt.scale.set(RX, 1, RZ);
@@ -922,10 +933,10 @@ export class TavernScene {
       chain.position.y = 0.75;
       g.add(glass, capT, capB, chain);
       g.position.set(x, 2.2, COUNTER_Z - 0.3);
-      const light = new THREE.PointLight(0xffa850, 10, 9, 1.4);
+      const light = new THREE.PointLight(0xff9a48, 6, 8, 1.4);
       light.position.set(x, 2.05, COUNTER_Z + 0.2);
       s.add(g, light);
-      this.lanterns.push({ light, glass: glassMat, base: 10, phase: x * 3.1 });
+      this.lanterns.push({ light, glass: glassMat, base: 6, phase: x * 3.1 });
     }
     // 棚の奥の壁掛けランタン（奥行きが出るように暗めに）
     for (const x of [-4.2, 1.2]) {
@@ -936,7 +947,7 @@ export class TavernScene {
       this.lanterns.push({ light: null as unknown as THREE.PointLight, glass: glassMat, base: 0, phase: x * 2.3 });
     }
     // カウンターと客を照らす明かり（影なし）
-    const barLight = new THREE.SpotLight(0xffd8a0, 20, 10, 0.8, 0.6, 1.1);
+    const barLight = new THREE.SpotLight(0xffb070, 11, 10, 0.75, 0.7, 1.2);
     barLight.position.set(-0.7, 3.3, -2.4);
     barLight.target.position.set(-0.9, 0.9, -4.6);
     s.add(barLight, barLight.target);
@@ -1223,7 +1234,7 @@ export class TavernScene {
   }
 
   private pulseLight() {
-    this.tween(performance.now(), 500, (k) => (this.spot.intensity = 12 + Math.sin(k * Math.PI) * 12));
+    this.tween(performance.now(), 500, (k) => (this.spot.intensity = 30 + Math.sin(k * Math.PI) * 18));
   }
 
   // ---------- 視線の操作 ----------
