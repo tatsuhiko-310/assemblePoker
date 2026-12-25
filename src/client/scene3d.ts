@@ -1253,7 +1253,19 @@ export class TavernScene {
         const open = showdown && !p.folded && !p.out;
         cards.forEach((c, k) => {
           if (visible) c.setFace('adv', visible[k]);
-          if (open && !c.faceUp) this.flip(c, true, now + k * 120, 450);
+          if (open && !c.faceUp) {
+            // ショーダウンでは重なりを解いて2枚を並べ直してから表に返す
+            const from = c.group.position.clone();
+            const to = new THREE.Vector3(-0.09 + k * 0.17, TABLE_Y + 0.004, 0.63);
+            const r0 = c.group.rotation.y;
+            this.tween(now, 280, (t) => {
+              const e = ease(t);
+              c.group.position.lerpVectors(from, to, e);
+              c.group.position.y += Math.sin(t * Math.PI) * 0.02;
+              c.group.rotation.y = r0 * (1 - e);
+            });
+            this.flip(c, true, now + 260 + k * 120, 450);
+          }
           c.group.visible = !p.out;
         });
         this.myOpen = open;
