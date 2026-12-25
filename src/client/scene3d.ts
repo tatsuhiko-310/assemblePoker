@@ -151,13 +151,14 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
     ctx.shadowColor = pal.glow;
     ctx.shadowBlur = 24;
     ctx.fillStyle = pal.ink;
-    ctx.font = NUM_FONT(v >= 10 ? 150 : 190);
-    ctx.fillText(String(v), w / 2, h / 2 + 10);
+    ctx.font = NUM_FONT(v >= 10 ? 130 : 170);
+    ctx.fillText(String(v), w / 2, h / 2 + 8);
     ctx.shadowBlur = 0;
-    ctx.font = NUM_FONT(46);
-    ctx.fillText(String(v), 40, 50);
+    // 隅の数字は大きめに（めくって覗いたときに読めるように）
+    ctx.font = NUM_FONT(v >= 10 ? 66 : 84);
+    ctx.fillText(String(v), 56, 72);
     ctx.save();
-    ctx.translate(w - 40, h - 50);
+    ctx.translate(w - 56, h - 72);
     ctx.rotate(Math.PI);
     ctx.fillText(String(v), 0, 0);
     ctx.restore();
@@ -1340,7 +1341,9 @@ export class TavernScene {
           const c = new Card3D(false);
           let to: THREE.Vector3;
           if (i === this.you) {
-            to = new THREE.Vector3(-0.09 + k * 0.17, TABLE_Y + 0.004, 0.63);
+            // 手で持つように2枚を重ねる：奥の1枚は左、上の1枚は右へ半分ずらして少し傾ける
+            to = new THREE.Vector3(-0.05 + k * 0.095, TABLE_Y + 0.004 + k * 0.0025, 0.63 + k * 0.02);
+            c.group.rotation.y = k ? 0.07 : -0.06;
             c.group.scale.setScalar(1.25);
             c.useFrontFlip();
             this.anchors.set('myhand', new THREE.Vector3(-0.005, TABLE_Y + 0.01, 0.63));
@@ -1596,10 +1599,11 @@ export class TavernScene {
     mine.forEach((c, k) => {
       const e = ease(Math.min(1, this.peekAmt));
       // 奥側を卓に付けたまま、手前をしならせて反らす（少しだけ全体も浮かせる）
-      c.hinge.rotation.x = -e * 0.1;
-      c.bend(e * (1.85 - k * 0.1));
-      // 2枚は少し外へ開く
-      c.hinge.rotation.y = e * (k ? -0.1 : 0.1);
+      // 反りが90度を超えると縁が奥へ戻るので、上の1枚は反りを浅くして重なりの手前に来るように
+      c.hinge.rotation.x = -e * (0.08 + k * 0.04);
+      c.bend(e * (1.8 - k * 0.22));
+      // 覗くと少しだけ扇に開く
+      c.hinge.rotation.y = e * (k ? 0.1 : -0.1);
       if (!c.faceUp) c.setGlow(e * 0.55);
       else c.setGlow(0);
     });
