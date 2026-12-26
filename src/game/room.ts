@@ -27,6 +27,8 @@ export interface RoomState {
   rng: number;
   /** タイマーを最後に設定したときの局面（酒を頼んでも持ち時間は延びない） */
   timerKey: string;
+  /** 持ち時間を張った局面（装備を買っても延びない） */
+  deadlineKey?: string;
   deadline: number | null;
   cpuAt: number | null;
   autoAt: number | null;
@@ -92,11 +94,7 @@ export class Room {
     m.connected = on;
     m.leftAt = on ? null : now;
     if (on) this.s.touchedAt = now;
-    // 切断中に手番が来たら短い持ち時間で進める
-    const t = this.table;
-    if (!on && t && (t.s.phase === 'shop' || t.s.phase === 'decide') && t.s.turn === seat && !this.s.solo) {
-      this.s.deadline = Math.min(this.s.deadline ?? Infinity, now + TIMING.disconnectedActionMs);
-    }
+    this.shortenIfAway(now);
     this.maybeAllReady(now);
   }
 
@@ -202,6 +200,16 @@ export class Room {
     }
   }
 
+  /** まだ動いていない人間が全員切断中なら、短い持ち時間で進める */
+  private shortenIfAway(now: number) {
+    const t = this.table;
+    if (!t || this.s.solo || (t.s.phase !== 'shop' && t.s.phase !== 'decide')) return;
+    const humans = t.pending().filter((i) => !this.s.members[i]?.cpu);
+    if (humans.length && humans.every((i) => !this.s.members[i].connected)) {
+      this.s.deadline = Math.min(this.s.deadline ?? Infinity, now + TIMING.disconnectedActionMs);
+    }
+  }
+
   /** 卓が動いたらタイマーを張り直す */
   afterChange(now: number) {
     const s = this.s;
@@ -212,12 +220,20 @@ export class Room {
     const key = [t.s.handNo, t.s.phase, t.s.street, t.s.turn, t.s.showStep, t.s.players.filter((p) => p.acted).length, t.s.players.reduce((a, p) => a + p.equip.length, 0)].join(':');
     if (key === s.timerKey) return;
     s.timerKey = key;
+    const prevDeadline = s.deadline;
     this.clearTimers();
     const ph = t.s.phase;
     if (ph === 'shop' || ph === 'decide') {
-      const m = s.members[t.s.turn];
-      if (m?.cpu) s.cpuAt = now + TIMING.cpuMinMs + this.rand() * (TIMING.cpuMaxMs - TIMING.cpuMinMs);
-      else if (!s.solo) s.deadline = now + (m?.connected ? s.tuning.actionSeconds * 1000 : TIMING.disconnectedActionMs);
+      // 全員が同時に動く。CPU は1人ずつ間を置いて1手ずつ動く
+      const pend = t.pending();
+      if (pend.some((i) => s.members[i]?.cpu)) s.cpuAt = now + TIMING.cpuMinMs + this.rand() * (TIMING.cpuMaxMs - TIMING.cpuMinMs);
+      // 持ち時間は局面（買い物1・買い物2・決断）ごとに1回だけ張る
+      const dk = [t.s.handNo, ph, t.s.street].join(':');
+      if (!s.solo && pend.some((i) => !s.members[i]?.cpu)) {
+        s.deadline = s.deadlineKey === dk && prevDeadline != null ? prevDeadline : now + s.tuning.actionSeconds * 1000;
+        s.deadlineKey = dk;
+        this.shortenIfAway(now);
+      }
     } else if (ph === 'show') s.autoAt = now + TIMING.showStepMs;
     else if (ph === 'end') {
       // ソロは「次へ」を押すまで待つ。オンラインは一定時間で自動的に進む
@@ -233,12 +249,14 @@ export class Room {
     const t = this.table;
     if (!t) return false;
     if (s.cpuAt != null && now >= s.cpuAt && (t.s.phase === 'shop' || t.s.phase === 'decide')) {
-      const seat = t.s.turn;
+      const cpus = t.pending().filter((i) => s.members[i]?.cpu);
       s.cpuAt = null;
+      if (!cpus.length) return true;
+      const seat = cpus[Math.floor(this.rand() * cpus.length)];
       const d = botDrink(viewFor(t, seat), seat, () => this.rand());
       if (d != null) t.drink(seat, d);
       const err = t.act(seat, botAct(viewFor(t, seat), seat, () => this.rand()));
-      if (err) t.timeout();
+      if (err) t.act(seat, { type: t.s.phase === 'shop' ? 'pass' : 'retreat' });
       this.afterChange(now);
       return true;
     }

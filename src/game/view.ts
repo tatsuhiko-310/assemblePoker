@@ -14,6 +14,8 @@ export interface PlayerView {
   /** 撤退した */
   folded: boolean;
   challenged: boolean;
+  /** 自分の「挑む／撤退」の選択（ほかの人の分は全員がそろうまで null） */
+  decision: 'go' | 'retreat' | null;
   out: boolean;
   acted: boolean;
   drank: number | null;
@@ -74,6 +76,7 @@ export function viewFor(t: Table, you: number | null, opts: { connected?: boolea
       spent: p.spent,
       folded: p.folded,
       challenged: p.challenged,
+      decision: i === you ? p.decision : null,
       out: p.out,
       acted: p.acted,
       drank: p.drank,
@@ -129,5 +132,5 @@ export function viewFor(t: Table, you: number | null, opts: { connected?: boolea
 export const bossAt = (g: { board: unknown[] }) => g.board.length - BOSS_SIZE;
 /** 次の装備の値段（自分以外の席でも、買った枚数から分かる） */
 export const nextPrice = (p: PlayerView) => equipPrice(p.equipCount);
-/** 誰かが手番を持つ場面か */
+/** 行動の場面か（全員が同時に動く） */
 export const acting = (g: TableView) => g.phase === 'shop' || g.phase === 'decide';

@@ -3,8 +3,8 @@
 //
 // 1ダンジョンの流れ：
 //   規模（4〜7枚）と報酬が決まり、最後の3枚以外が表で並ぶ → 手札2枚 →
-//   買い物1（ボタンの左から順に、装備を何枚でも買える）→ 1枚公開 → 買い物2 →
-//   挑むか撤退か（挑むなら入場料）→ 踏破（伏せ札を1枚ずつめくる）→
+//   買い物1（全員が同時に、装備を何枚でも買える。済んだら「準備完了」）→ 1枚公開 → 買い物2 →
+//   挑むか撤退か（全員が同時に決め、そろってから明かす。挑むなら入場料）→ 踏破（伏せ札を1枚ずつめくる）→
 //   手札＋武器 −（護符で無効にした後のダンジョン）が 0 以上の人のうち、いちばん高い人が報酬を取る。
 import {
   BOSS_SIZE,
@@ -46,8 +46,10 @@ export interface PlayerState {
   spent: number;
   /** 撤退した */
   folded: boolean;
-  /** 挑んだ（入場料を払った） */
+  /** 挑んだ（入場料を払った）。全員が決めてから立つ */
   challenged: boolean;
+  /** 挑むか撤退かの選択（全員がそろうまでは本人にしか見えない） */
+  decision: 'go' | 'retreat' | null;
   out: boolean;
   acted: boolean;
   /** 酒を奢った客の番号 */
@@ -134,6 +136,7 @@ export class Table {
         spent: 0,
         folded: false,
         challenged: false,
+        decision: null,
         out: false,
         acted: false,
         drank: null,
@@ -233,7 +236,7 @@ export class Table {
     s.startChips = s.players.map((p) => p.chips);
     let deal = 0;
     for (const p of s.players) {
-      Object.assign(p, { hand: [], equip: [], spent: 0, folded: false, challenged: false, acted: false, drank: null, fellAt: null });
+      Object.assign(p, { hand: [], equip: [], spent: 0, folded: false, challenged: false, decision: null, acted: false, drank: null, fellAt: null });
       if (p.out) continue;
       p.hand = adventurers.slice(deal, deal + HAND_SIZE);
       deal += HAND_SIZE;
@@ -246,15 +249,22 @@ export class Table {
     const s = this.s;
     for (const p of s.players) p.acted = false;
     s.phase = phase;
-    s.turn = this.next(s.button, (i) => this.inHand(i));
+    // 手番はない：全員が同時に動く
+    s.turn = -1;
     this.touch();
   }
 
-  // ---------- 手番 ----------
+  // ---------- 行動（全員が同時に） ----------
+  /** まだ行動を済ませていない人 */
+  pending(): number[] {
+    return this.s.players.map((_, i) => i).filter((i) => this.inHand(i) && !this.s.players[i].acted);
+  }
+
   legal(i: number): Legal | null {
     const s = this.s;
-    if ((s.phase !== 'shop' && s.phase !== 'decide') || s.turn !== i) return null;
+    if (s.phase !== 'shop' && s.phase !== 'decide') return null;
     const p = s.players[i];
+    if (!p || !this.inHand(i) || p.acted) return null;
     const price = equipPrice(p.equip.length);
     return {
       phase: s.phase,
@@ -268,7 +278,7 @@ export class Table {
   act(i: number, a: Action): string | null {
     const s = this.s;
     const L = this.legal(i);
-    if (!L) return 'あなたの番ではありません';
+    if (!L) return '今は動けません';
     const p = s.players[i];
     switch (a.type) {
       case 'buy': {
@@ -279,7 +289,7 @@ export class Table {
         s.stats.spent += L.price;
         p.equip.push(s.equipDeck.pop()!);
         this.log(`${p.name}：装備を買った（${p.equip.length}枚目、−${L.price}）`);
-        // 買ったあとも同じ人の番が続く
+        // 買ったあとも準備完了までは続けて買える
         this.touch();
         return null;
       }
@@ -290,41 +300,41 @@ export class Table {
       case 'go':
         if (L.phase !== 'decide') return 'まだ挑めません';
         if (!L.canGo) return '入場料が足りません';
-        p.chips -= L.entry;
-        p.spent += L.entry;
-        s.stats.entry += L.entry;
-        p.challenged = true;
-        this.log(`${p.name}：挑む${L.entry ? `（入場料 −${L.entry}）` : ''}`, 'hl');
+        // 選んだ中身は全員がそろうまで伏せておく
+        p.decision = 'go';
+        this.log(`${p.name}：心を決めた`);
         break;
       case 'retreat':
         if (L.phase !== 'decide') return 'まだ撤退は選べません';
-        p.folded = true;
-        this.log(`${p.name}：撤退した${p.equip.length ? '（装備は無駄になった）' : ''}`);
+        p.decision = 'retreat';
+        this.log(`${p.name}：心を決めた`);
         break;
     }
     p.acted = true;
-    this.afterAction(i);
+    this.afterAction();
     return null;
   }
 
-  /** 持ち時間切れ：買い物なら終える、挑むかどうかなら撤退 */
+  /** 持ち時間切れ：まだの人は、買い物なら終える、挑むかどうかなら撤退 */
   timeout(): boolean {
-    const i = this.s.turn;
-    const L = this.legal(i);
-    if (!L) return false;
-    this.log(`${this.s.players[i].name}：時間切れ`, 'bad');
-    this.act(i, L.phase === 'shop' ? { type: 'pass' } : { type: 'retreat' });
+    const late = this.pending();
+    if (!late.length) return false;
+    const phase = this.s.phase;
+    for (const i of late) {
+      if (this.s.phase !== phase) break;
+      this.log(`${this.s.players[i].name}：時間切れ`, 'bad');
+      this.act(i, phase === 'shop' ? { type: 'pass' } : { type: 'retreat' });
+    }
     return true;
   }
 
-  private afterAction(i: number) {
+  private afterAction() {
     const s = this.s;
-    const nx = this.next(i, (j) => this.inHand(j) && !s.players[j].acted);
-    if (nx >= 0) {
-      s.turn = nx;
+    if (this.pending().length) {
       this.touch();
       return;
     }
+    if (s.phase === 'decide') this.revealDecisions();
     if (s.phase === 'shop' && s.street === 0) {
       s.street = 1;
       s.shown++;
@@ -334,6 +344,25 @@ export class Table {
       s.street = 2;
       this.beginStreet('decide');
     } else this.startShowdown();
+  }
+
+  /** 全員が決めたら、挑む人と撤退する人を一度に明かす */
+  private revealDecisions() {
+    const s = this.s;
+    for (const i of this.orderFromButton()) {
+      const p = s.players[i];
+      if (!this.inHand(i)) continue;
+      if (p.decision === 'go' && p.chips >= this.entryFee) {
+        p.chips -= this.entryFee;
+        p.spent += this.entryFee;
+        s.stats.entry += this.entryFee;
+        p.challenged = true;
+        this.log(`${p.name}：挑む${this.entryFee ? `（入場料 −${this.entryFee}）` : ''}`, 'hl');
+      } else {
+        p.folded = true;
+        this.log(`${p.name}：撤退した${p.equip.length ? '（装備は無駄になった）' : ''}`);
+      }
+    }
   }
 
   // ---------- 酒場 ----------

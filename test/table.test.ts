@@ -23,12 +23,12 @@ function rigged(n: number, board: number[], hands: number[][], chips?: number[])
   return t;
 }
 
-/** 手番の人に順に行動させる。plan(i) が返す行動、なければ買い物は終え、挑む */
+/** まだの人に行動させる。plan(i) が返す行動、なければ買い物は終え、挑む */
 function playToEnd(t: Table, plan: (i: number, t: Table) => 'buy' | 'pass' | 'go' | 'retreat' | null = () => null) {
   let guard = 0;
   while (t.s.phase !== 'end' && guard++ < 200) {
     if (t.s.phase === 'shop' || t.s.phase === 'decide') {
-      const i = t.s.turn;
+      const i = t.pending()[0];
       const a = plan(i, t) ?? (t.s.phase === 'shop' ? 'pass' : 'go');
       expect(t.act(i, { type: a })).toBeNull();
     } else t.auto();
@@ -68,7 +68,7 @@ describe('ヒント', () => {
   it('同じ客は誰が奢っても同じ中身', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 7);
     const lines = t.s.patrons.map((p) => p.hint.line);
-    t.drink(t.s.turn, 0);
+    t.drink(0, 0);
     expect(t.s.patrons[0].hint.line).toBe(lines[0]);
   });
   it('客はみな本当のことを言う', () => {
@@ -104,18 +104,41 @@ describe('進行', () => {
     expect(n).toBeLessThanOrEqual(7);
     expect(t.s.shown).toBe(n - 3);
     expect(t.s.phase).toBe('shop');
-    for (let k = 0; k < 3; k++) t.act(t.s.turn, { type: 'pass' });
+    // 順番はない：誰からでも動ける
+    for (const k of [2, 0, 1]) expect(t.act(k, { type: 'pass' })).toBeNull();
     expect(t.s.shown).toBe(n - 2);
     expect(t.s.phase).toBe('shop');
-    for (let k = 0; k < 3; k++) t.act(t.s.turn, { type: 'pass' });
+    for (const k of [1, 2, 0]) t.act(k, { type: 'pass' });
     expect(t.s.phase).toBe('decide');
   });
-  it('装備を買っても同じ人の番が続き、値段が上がる。中身は本人にしか見えない', () => {
+  it('挑むか撤退かは全員がそろうまで伏せておく', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(3), 14);
+    for (let r = 0; r < 2; r++) for (const k of [0, 1, 2]) t.act(k, { type: 'pass' });
+    const c0 = t.s.players[0].chips;
+    t.act(0, { type: 'go' });
+    t.act(1, { type: 'retreat' });
+    expect(t.s.players[0].challenged).toBe(false);
+    expect(t.s.players[0].chips).toBe(c0);
+    expect(viewFor(t, 2).players[0].decision).toBeNull();
+    expect(viewFor(t, 0).players[0].decision).toBe('go');
+    expect(t.act(0, { type: 'retreat' })).not.toBeNull();
+    t.act(2, { type: 'go' });
+    expect(t.s.players[0].challenged).toBe(true);
+    expect(t.s.players[0].chips).toBe(c0 - DEFAULT_TUNING.entryFee);
+    expect(t.s.players[1].folded).toBe(true);
+  });
+  it('時間切れは、まだの人全員を「買わない」／「撤退」にする', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(3), 15);
+    t.act(1, { type: 'pass' });
+    expect(t.timeout()).toBe(true);
+    expect(t.s.street).toBe(1);
+  });
+  it('装備を買っても準備完了までは続けて買え、値段が上がる。中身は本人にしか見えない', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 12);
-    const i = t.s.turn;
+    const i = 1;
     const c0 = t.s.players[i].chips;
     expect(t.act(i, { type: 'buy' })).toBeNull();
-    expect(t.s.turn).toBe(i);
+    expect(t.legal(i)).not.toBeNull();
     expect(t.legal(i)!.price).toBe(5);
     t.act(i, { type: 'buy' });
     expect(t.s.players[i].chips).toBe(c0 - 3 - 5);
@@ -126,7 +149,7 @@ describe('進行', () => {
   });
   it('撤退した人は入場料を払わず、装備の代金は戻らない', () => {
     const t = Table.create(DEFAULT_TUNING, seats(2), 13);
-    const i = t.s.turn;
+    const i = 0;
     t.act(i, { type: 'buy' });
     const after = t.s.players[i].chips;
     playToEnd(t, (j, tt) => (j === i && tt.s.phase === 'decide' ? 'retreat' : null));
@@ -188,7 +211,8 @@ function simulate(n: number, seed: number): Table {
   let steps = 0;
   while (t.s.phase !== 'over' && steps++ < 5000) {
     if (t.s.phase === 'shop' || t.s.phase === 'decide') {
-      const i = t.s.turn;
+      const pend = t.pending();
+      const i = pend[Math.floor(r() * pend.length)];
       const d = botDrink(viewFor(t, i), i, r);
       if (d != null) t.drink(i, d);
       expect(t.act(i, botAct(viewFor(t, i), i, r))).toBeNull();

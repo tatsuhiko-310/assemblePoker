@@ -19,7 +19,7 @@ function play(strats: Strat[], seed: number) {
   let challengers = 0;
   while (t.s.phase !== 'over') {
     if (t.s.phase === 'shop' || t.s.phase === 'decide') {
-      const i = t.s.turn;
+      const i = t.pending()[0];
       let a: Action;
       if (strats[i] === 'never') a = t.s.phase === 'shop' ? { type: 'pass' } : t.legal(i)!.canGo ? { type: 'go' } : { type: 'retreat' };
       else a = botAct(viewFor(t, i), i, r);

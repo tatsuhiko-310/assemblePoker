@@ -243,8 +243,8 @@ function rulesBlock(): string {
   return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
     <p>決まった数のダンジョンを順に巡り、最後に<b>コインがいちばん多い人</b>の勝ち。コインが尽きて入場料も払えなくなったら脱落。</p>
     <p>ダンジョンは魔物（1〜5、属性は獣・不死・竜・魔）が4〜7体。数が多いほど報酬が大きい（${rw}）。最初は最後の3体が伏せてあり、1回目の買い物のあとに1体が姿を見せる。最後の2体（ボス）は挑むまで分からない。</p>
-    <p>手札は冒険者（5〜12）の2枚。順番に<b>装備</b>を買って強くなれる。値段は1枚目3、2枚目5、3枚目7…と上がり、何が出るかは引くまで分からない。<b>武器</b>は+1〜+4。<b>護符</b>はその属性のいちばん強い魔物を1体無効にする。何枚買ったかは全員に見えるが、中身は本人だけ。</p>
-    <p>買い物が2回済んだら、<b>挑むか撤退するか</b>を決める。挑むなら入場料。撤退しても装備の代金は戻らない。</p>
+    <p>手札は冒険者（5〜12）の2枚。手番はなく、全員が同時に<b>装備</b>を買って強くなれる。値段は1枚目3、2枚目5、3枚目7…と上がり、何が出るかは引くまで分からない。<b>武器</b>は+1〜+4。<b>護符</b>はその属性のいちばん強い魔物を1体無効にする。何枚買ったかは全員に見えるが、中身は本人だけ。</p>
+    <p>買い物が2回済んだら、<b>挑むか撤退するか</b>を決める。全員が決めてから一斉に明かす。挑むなら入場料。撤退しても装備の代金は戻らない。</p>
     <p>挑んだ人は、<b>手札＋武器 −（護符で無効にした後の魔物の合計）</b>が0以上なら踏破。踏破した中で値がいちばん高い人が報酬を取る。同点は山分け。誰も踏破できなければ報酬は出ない。</p>
     <p>ダンジョンごとに一度、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎回入れ替わる。</p>
   </details>`;
@@ -324,7 +324,11 @@ function outcomeLabel(g: TableView, i: number): string {
     return '<span class="badge">進行中</span>';
   }
   if (p.challenged) return '<span class="badge gold">挑む</span>';
-  if (g.phase === 'shop' && p.acted) return '<span class="badge dim">準備完了</span>';
+  if (g.phase === 'shop') return p.acted ? '<span class="badge dim">準備完了</span>' : p.out ? '' : '<span class="badge think">装備を選んでいる</span>';
+  if (g.phase === 'decide') {
+    if (p.decision) return `<span class="badge gold">${p.decision === 'go' ? '挑むと決めた' : '撤退すると決めた'}</span>`;
+    return p.acted ? '<span class="badge dim">決めた</span>' : '<span class="badge think">考えている</span>';
+  }
   return '';
 }
 
@@ -339,7 +343,8 @@ function deltaFloat(g: TableView, i: number): string {
 
 function timerBar(r: RoomView, i: number): string {
   const g = r.game!;
-  if (r.deadline == null || g.turn !== i || !acting(g)) return '';
+  const p = g.players[i];
+  if (r.deadline == null || !acting(g) || p.acted || p.folded || p.out) return '';
   return `<div class="timer" data-deadline="${r.deadline}" data-total="${r.members[i]?.connected ? r.tuning.actionSeconds * 1000 : 6000}"><i></i></div>`;
 }
 
@@ -363,14 +368,13 @@ function renderSeat(r: RoomView, i: number): string {
   const g = r.game!;
   const p = g.players[i];
   const m = r.members[i];
-  const turn = acting(g) && g.turn === i;
+  const turn = acting(g) && !p.acted && !p.folded && !p.out;
   const pk = peekOf(r, i);
   const hand = pk.hand;
   const drank = p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : '';
   const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
   const cls = ['seat', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
   return `<div class="${cls}" data-seat="${i}">
-    ${g.button === i ? '<span class="dealer" title="最初に動く人の右">B</span>' : ''}
     <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
     <div class="chips num">${p.chips}</div>
     <div class="mini">${hand && hand.length ? hand.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('') : p.out ? '' : '<span class="mc back"></span><span class="mc back"></span>'}</div>
@@ -467,22 +471,49 @@ function debugOdds(r: RoomView): string {
   return `<div class="risk num">踏破 ${Math.round(o.clear * 100)}%・報酬 ${Math.round(o.win * 100)}%</div>`;
 }
 
-function renderMe(r: RoomView): string {
+/** 装備のカード（プレイボード用） */
+function equipCard(e: number | null): string {
+  if (e == null) return '<div class="ecard slot"></div>';
+  if (isCharm(e)) {
+    const a = charmAttr(e);
+    return `<div class="ecard charm" style="--ac:${ATTR_COLOR[a]}"><span class="ev">${ATTR_MARK[a]}</span><span class="el">${ATTR_NAME[a]}の護符</span></div>`;
+  }
+  return `<div class="ecard weapon"><span class="ev">+${e}</span><span class="el">武器</span></div>`;
+}
+
+/** 手札を押している間だけ表を見る */
+let peekHold = false;
+
+/** 自分のプレイボード：左にコイン、右上に装備、右下に手札 */
+function renderMyBoard(r: RoomView): string {
   const g = r.game!;
   const you = g.you ?? 0;
   const me = g.players[you];
   const hand = me.hand ?? [];
-  return `<section class="me ${g.turn === you && acting(g) ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
-    <div class="hand">${hand.length ? hand.map((v) => card(v, 'adv', prev?.game?.handNo !== g.handNo ? 'deal' : '')).join('') : card(null, 'back') + card(null, 'back')}</div>
-    <div class="info">
-      <div class="who">${esc(me.name)}${g.button === you ? '<span class="dealer">B</span>' : ''}</div>
-      <div class="chips num">${me.chips}</div>
-      ${equipRow(me)}
-      <div class="state">${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}${outcomeLabel(g, you)}</div>
-      ${debugOdds(r)}
+  const equip = me.equip ?? [];
+  const open = revealing(g) && me.challenged;
+  const fresh = prev?.game?.handNo !== g.handNo;
+  const slots = Math.max(3, equip.length);
+  const eq = Array.from({ length: slots }, (_, k) => equipCard(equip[k] ?? null)).join('');
+  const cards = hand.length
+    ? hand.map((v) => `<div class="hcard ${fresh ? 'deal' : ''}"><div class="hface">${card(v, 'adv')}</div><div class="hback">${card(null, 'back')}</div></div>`).join('')
+    : card(null, 'back') + card(null, 'back');
+  const canPeek = hand.length && !open && !me.out;
+  return `<section class="myboard ${acting(g) && !me.acted && !me.folded && !me.out ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
+    <div class="mb-coins">
+      <div class="coinpile" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="mb-num"><b class="num">${me.chips}</b><span class="dim">コイン</span></div>
+      ${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}
+      ${deltaFloat(g, you)}
     </div>
+    <div class="mb-right">
+      <div class="mb-label dim">装備</div>
+      <div class="mb-equip">${eq}</div>
+      <div class="mb-label dim">手札${canPeek ? '<span class="peeknote">押している間だけ見える</span>' : ''}</div>
+      <div class="mb-hand ${open || (peekHold && canPeek) ? 'open' : ''} ${canPeek ? 'can-peek' : ''}">${cards}</div>
+    </div>
+    <div class="mb-state">${outcomeLabel(g, you)}${debugOdds(r)}</div>
     ${timerBar(r, you)}
-    ${deltaFloat(g, you)}
   </section>`;
 }
 
@@ -502,7 +533,10 @@ function renderActions(r: RoomView): string {
     if (g.phase === 'show') msg = g.shown >= g.board.length - 1 ? '最後の1体…' : g.shown >= g.board.length - 2 ? 'ボスが現れる…' : '奥へ進む…';
     else if (me.out) msg = '脱落しました。観戦中';
     else if (me.folded) msg = 'このダンジョンからは撤退しました';
-    else msg = `${esc(g.players[g.turn]?.name ?? '')}が${g.phase === 'shop' ? '装備を選んでいる' : '挑むか考えている'}`;
+    else {
+      const left = g.players.filter((p) => !p.acted && !p.folded && !p.out).length;
+      msg = `ほかの人を待っています（あと ${left} 人）`;
+    }
     return `<div class="actions wait">${msg}</div>`;
   }
   if (L.phase === 'shop') {
@@ -602,10 +636,10 @@ function renderGame(r: RoomView): string {
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${r.solo ? '' : `<div class="roomcode dim small">合言葉 <b class="num">${esc(r.code)}</b></div>`}
-    <section class="seats n${g.players.length - 1}">${seatOrder(g).map((i) => renderSeat(r, i)).join('')}</section>
     ${renderBoard(g)}
+    <section class="seats n${g.players.length - 1}">${seatOrder(g).map((i) => renderSeat(r, i)).join('')}</section>
     ${g.phase === 'over' ? renderOver(r) : renderResultSheet(g)}
-    ${renderMe(r)}
+    ${renderMyBoard(r)}
     ${renderActions(r)}
     ${renderTavern(r)}
     ${webglAvailable() ? '<button class="btn small ghost view-toggle" data-act="toggle-3d">3D表示にする</button>' : ''}
@@ -624,7 +658,7 @@ function seatTag(r: RoomView, i: number): string {
   const g = r.game!;
   const p = g.players[i];
   const m = r.members[i];
-  const turn = acting(g) && g.turn === i;
+  const turn = acting(g) && !p.acted && !p.folded && !p.out;
   const pk = peekOf(r, i);
   const hand = pk.hand;
   const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
@@ -684,29 +718,30 @@ function renderHud(r: RoomView): string {
     : canBuyDrink(g) && !lookCounter
       ? `<div class="hintline none">視線を上げると、カウンターの客に一杯奢れる</div>`
       : '';
+  const busy = acting(g) && !me.acted && !me.folded && !me.out;
   return `<header class="bar3d">
       <button class="btn ghost small" data-act="leave">退出</button>
       <div class="meta">${metaLine(g)}${r.solo ? '' : `<span class="dim">合言葉 <b class="num">${esc(r.code)}</b></span>`}</div>
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${boardTag(g)}
-    ${me.hand?.length && !me.out && !me.folded && !revealing(g) ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : ''}
     ${seatOrder(g).map((i) => seatTag(r, i)).join('')}
     ${g.patrons.map((_, k) => patronTag(r, k)).join('')}
     <button class="btn look-btn" data-act="look">${lookCounter ? '卓へ戻る' : 'カウンターを見る'}</button>
+    ${me.hand?.length && !me.out && !me.folded && !revealing(g) ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : ''}
+    <div class="mytag ${busy ? 'turn' : ''} ${fellClass(g, you)}" data-anchor="mycoins" data-align="center">
+      <span class="chips num">${me.chips}</span>
+      ${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}
+      ${deltaFloat(g, you)}
+    </div>
     ${g.phase === 'over' ? `<div class="center-sheet">${renderOver(r)}</div>` : ''}
     <div class="dock">
       ${g.phase === 'end' ? renderResultSheet(g) : ''}
       ${hintLine}
-      <div class="me3d ${g.turn === you && acting(g) ? 'turn' : ''} ${fellClass(g, you)}">
-        <span class="who">${esc(me.name)}</span>
-        <span class="chips num">${me.chips}</span>
-        ${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}
-        ${equipRow(me)}
+      <div class="me3d ${busy ? 'turn' : ''} ${fellClass(g, you)}">
         ${outcomeLabel(g, you)}
         ${debugOdds(r)}
         ${timerBar(r, you)}
-        ${deltaFloat(g, you)}
       </div>
       ${renderActions(r)}
     </div>
@@ -887,6 +922,24 @@ app.addEventListener('change', (ev) => {
     save('debug', dbg);
     render();
   }
+});
+
+// 手札は押している間だけ表を見る
+app.addEventListener('pointerdown', (ev) => {
+  const h = (ev.target as HTMLElement).closest<HTMLElement>('.mb-hand.can-peek');
+  if (!h) return;
+  peekHold = true;
+  h.classList.add('open');
+});
+const endPeek = () => {
+  if (!peekHold) return;
+  peekHold = false;
+  app.querySelectorAll('.mb-hand.can-peek.open').forEach((el) => el.classList.remove('open'));
+};
+window.addEventListener('pointerup', endPeek);
+window.addEventListener('pointercancel', endPeek);
+app.addEventListener('contextmenu', (ev) => {
+  if ((ev.target as HTMLElement).closest('.mb-hand')) ev.preventDefault();
 });
 
 app.addEventListener('keydown', (ev) => {
