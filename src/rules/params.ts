@@ -2,11 +2,13 @@
 export interface Tuning {
   /** 人数（2〜5）。ソロでは自分を含む人数 */
   players: number;
+  /** 初期コイン */
   startingChips: number;
-  anteBase: number;
-  /** 何ハンドごとにアンティが倍になるか */
-  anteInterval: number;
-  /** 酒代（固定のゴールド） */
+  /** 何ダンジョンで終わるか */
+  dungeons: number;
+  /** 挑むときの入場料 */
+  entryFee: number;
+  /** 酒代（固定のコイン） */
   drinkPrice: number;
   /** CPU の強気度（0〜100） */
   aggression: number;
@@ -16,20 +18,20 @@ export interface Tuning {
 
 export const DEFAULT_TUNING: Tuning = {
   players: 3,
-  startingChips: 100,
-  anteBase: 2,
-  anteInterval: 5,
-  drinkPrice: 5,
+  startingChips: 40,
+  dungeons: 8,
+  entryFee: 2,
+  drinkPrice: 3,
   aggression: 50,
   actionSeconds: 30,
 };
 
 export const TUNING_RANGE: Record<keyof Tuning, [number, number, number]> = {
   players: [2, 5, 1],
-  startingChips: [50, 1000, 10],
-  anteBase: [1, 20, 1],
-  anteInterval: [2, 20, 1],
-  drinkPrice: [0, 30, 1],
+  startingChips: [20, 200, 5],
+  dungeons: [3, 20, 1],
+  entryFee: [0, 10, 1],
+  drinkPrice: [0, 10, 1],
   aggression: [0, 100, 5],
   actionSeconds: [10, 120, 5],
 };
@@ -46,23 +48,11 @@ export function clampTuning(t: Partial<Tuning> | null | undefined): Tuning {
   return out;
 }
 
-/** アンティ＝基準×2^floor((ハンド−1)/間隔) */
-export function anteFor(handNo: number, t: Tuning): number {
-  return t.anteBase * 2 ** Math.floor((Math.max(1, handNo) - 1) / t.anteInterval);
-}
-
-/** 次にアンティが上がるまでのハンド数（このハンドを含まない） */
-export function handsUntilIncrease(handNo: number, t: Tuning): number {
-  return t.anteInterval - ((Math.max(1, handNo) - 1) % t.anteInterval);
-}
-
 /** 演出・進行のタイミング（ミリ秒）。サーバーとソロで共通 */
 export const TIMING = {
-  /** ショーダウン：手札公開→5枚目→6枚目の間 */
-  showStepMs: 1800,
-  /** 全員オールイン時、場をめくる間 */
-  runoutMs: 1200,
-  /** ハンド終了から次のハンドまで（全員が「次へ」を押せば即座に進む） */
+  /** 踏破：手札公開→伏せ札を1枚ずつめくる間 */
+  showStepMs: 1600,
+  /** ダンジョン終了から次のダンジョンまで（全員が「次へ」を押せば即座に進む） */
   handEndMs: 12000,
   /** CPU の考える時間 */
   cpuMinMs: 700,

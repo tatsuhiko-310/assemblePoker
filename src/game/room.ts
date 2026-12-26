@@ -1,4 +1,4 @@
-// 部屋の進行（待合室・CPU・持ち時間・ショーダウンの間・次のハンド）。
+// 部屋の進行（待合室・CPU・持ち時間・踏破の間・次のダンジョン）。
 // 時刻は引数で受け取り、Durable Object（alarm）とソロ（setTimeout）の両方から同じように動かす。
 import { ROOM, TIMING, clampTuning, type Tuning } from '../rules/params';
 import { createRng } from '../rules/random';
@@ -94,7 +94,7 @@ export class Room {
     if (on) this.s.touchedAt = now;
     // 切断中に手番が来たら短い持ち時間で進める
     const t = this.table;
-    if (!on && t && t.s.phase === 'bet' && t.s.turn === seat && !this.s.solo) {
+    if (!on && t && (t.s.phase === 'shop' || t.s.phase === 'decide') && t.s.turn === seat && !this.s.solo) {
       this.s.deadline = Math.min(this.s.deadline ?? Infinity, now + TIMING.disconnectedActionMs);
     }
     this.maybeAllReady(now);
@@ -208,17 +208,17 @@ export class Room {
     const t = this.table;
     if (!t) return;
     s.table = t.s;
-    const key = [t.s.handNo, t.s.phase, t.s.street, t.s.turn, t.s.showStep, t.s.players.filter((p) => p.acted).length].join(':');
+    // 装備を買っても同じ人の番が続くので、買った枚数も局面に含める
+    const key = [t.s.handNo, t.s.phase, t.s.street, t.s.turn, t.s.showStep, t.s.players.filter((p) => p.acted).length, t.s.players.reduce((a, p) => a + p.equip.length, 0)].join(':');
     if (key === s.timerKey) return;
     s.timerKey = key;
     this.clearTimers();
     const ph = t.s.phase;
-    if (ph === 'bet') {
+    if (ph === 'shop' || ph === 'decide') {
       const m = s.members[t.s.turn];
       if (m?.cpu) s.cpuAt = now + TIMING.cpuMinMs + this.rand() * (TIMING.cpuMaxMs - TIMING.cpuMinMs);
       else if (!s.solo) s.deadline = now + (m?.connected ? s.tuning.actionSeconds * 1000 : TIMING.disconnectedActionMs);
-    } else if (ph === 'runout') s.autoAt = now + TIMING.runoutMs;
-    else if (ph === 'show') s.autoAt = now + TIMING.showStepMs;
+    } else if (ph === 'show') s.autoAt = now + TIMING.showStepMs;
     else if (ph === 'end') {
       // ソロは「次へ」を押すまで待つ。オンラインは一定時間で自動的に進む
       if (!s.solo) s.nextAt = now + TIMING.handEndMs;
@@ -232,7 +232,7 @@ export class Room {
     const s = this.s;
     const t = this.table;
     if (!t) return false;
-    if (s.cpuAt != null && now >= s.cpuAt && t.s.phase === 'bet') {
+    if (s.cpuAt != null && now >= s.cpuAt && (t.s.phase === 'shop' || t.s.phase === 'decide')) {
       const seat = t.s.turn;
       s.cpuAt = null;
       const d = botDrink(viewFor(t, seat), seat, () => this.rand());
@@ -242,7 +242,7 @@ export class Room {
       this.afterChange(now);
       return true;
     }
-    if (s.deadline != null && now >= s.deadline && t.s.phase === 'bet') {
+    if (s.deadline != null && now >= s.deadline && (t.s.phase === 'shop' || t.s.phase === 'decide')) {
       s.deadline = null;
       t.timeout();
       this.afterChange(now);

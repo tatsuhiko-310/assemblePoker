@@ -2,14 +2,14 @@
 import './style.css';
 import type { RoomView, ServerMsg } from '../game/protocol';
 import type { RoomState } from '../game/room';
-import type { TableView } from '../game/view';
-import { boardTotalDist, bustRate } from '../game/odds';
-import { parseHint } from '../game/bot';
+import { acting, type PlayerView, type TableView } from '../game/view';
+import { estimate } from '../game/odds';
+import { situation } from '../game/bot';
 import { DEFAULT_TUNING, TUNING_RANGE, clampTuning, type Tuning } from '../rules/params';
 import { ROOM } from '../rules/params';
-import { sum } from '../rules/cards';
+import { ATTR_MARK, ATTR_NAME, DUNGEON_SIZES, REWARD, charmAttr, dAttr, dVal, isCharm, killedBy, margin, sum } from '../rules/cards';
 import { LocalConnection, WsConnection, createRoom, roomExists, type Connection } from './net';
-import { TavernScene, webglAvailable } from './scene3d';
+import { ATTR_COLOR, TavernScene, webglAvailable } from './scene3d';
 
 const SOLO_ONLY = import.meta.env.VITE_SOLO === 'true';
 const KEY = 'dungeon-tavern';
@@ -25,8 +25,6 @@ let status: 'connecting' | 'open' | 'closed' = 'open';
 let toast = '';
 let toastTimer: number | undefined;
 let busyTitle = false;
-let raiseTo: number | null = null;
-let raiseOpen = false;
 const openDetails = new Set<string>();
 let scene3d: TavernScene | null = null;
 let lookCounter = false;
@@ -50,10 +48,10 @@ const save = (k: string, v: unknown) => {
   }
 };
 let tuning: Tuning = clampTuning(load('tuning', DEFAULT_TUNING));
-// 初期ゴールドの既定を 200 → 100 にした。既定のまま保存されていた値は新しい既定に移す
-if (load('tuningVer', { v: 1 }).v < 2) {
-  if (tuning.startingChips === 200) tuning = { ...tuning, startingChips: DEFAULT_TUNING.startingChips };
-  save('tuningVer', { v: 2 });
+// ルールを「踏破」に作り直したので、以前の卓の設定はコインまわりを新しい既定に戻す
+if (load('tuningVer', { v: 1 }).v < 3) {
+  tuning = { ...DEFAULT_TUNING, players: tuning.players, aggression: tuning.aggression };
+  save('tuningVer', { v: 3 });
   save('tuning', tuning);
 }
 let myName: string = load('profile', { name: '' }).name;
@@ -96,10 +94,6 @@ function attach(c: Connection) {
     if (m.type === 'room') {
       prev = room;
       room = m.room;
-      if (room.game?.legal == null) {
-        raiseOpen = false;
-        raiseTo = null;
-      }
       render();
     } else if (m.type === 'error') {
       if (!room) {
@@ -168,7 +162,27 @@ function card(v: number | null, kind: 'dungeon' | 'boss' | 'slot' | 'adv' | 'bac
   if (kind === 'slot') return `<div class="card slot ${cls}"></div>`;
   if (kind === 'back') return `<div class="card back ${cls}"><span class="mark"></span></div>`;
   if (kind === 'boss') return `<div class="card boss ${cls}"><span class="mark"></span><span class="cap">伏</span></div>`;
+  if (kind === 'dungeon' && v != null) {
+    const a = dAttr(v);
+    return `<div class="card dungeon a${a} ${cls}"><span class="num">${dVal(v)}</span><span class="attr" style="color:${ATTR_COLOR[a]}">${ATTR_MARK[a]}</span></div>`;
+  }
   return `<div class="card ${kind} ${cls}"><span class="num">${v}</span></div>`;
+}
+
+/** 装備の小さな札 */
+function equipChip(e: number | null): string {
+  if (e == null) return '<span class="eq back">？</span>';
+  if (isCharm(e)) {
+    const a = charmAttr(e);
+    return `<span class="eq charm" style="color:${ATTR_COLOR[a]};border-color:${ATTR_COLOR[a]}" title="${ATTR_NAME[a]}の護符">護${ATTR_MARK[a]}</span>`;
+  }
+  return `<span class="eq weapon" title="武器+${e}">+${e}</span>`;
+}
+
+function equipRow(p: PlayerView): string {
+  if (p.equipCount === 0) return '';
+  const items = p.equip ? p.equip.map(equipChip) : Array.from({ length: p.equipCount }, () => equipChip(null));
+  return `<div class="equips">${items.join('')}</div>`;
 }
 
 function slider(key: keyof Tuning, label: string, value: number, attr: string, disabled = false, fmt = (v: number) => String(v)) {
@@ -180,11 +194,10 @@ function slider(key: keyof Tuning, label: string, value: number, attr: string, d
   </label>`;
 }
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TUNING_LABELS: [keyof Tuning, string, ((v: number) => string)?][] = [
-  ['startingChips', '初期ゴールド'],
-  ['anteBase', 'アンティ初期値'],
-  ['anteInterval', '何ハンドで倍'],
+  ['dungeons', 'ダンジョンの数'],
+  ['startingChips', '初期コイン'],
+  ['entryFee', '入場料', (v) => `${v}G`],
   ['drinkPrice', '酒代', (v) => `${v}G`],
 ];
 
@@ -204,7 +217,7 @@ function renderTitle(): string {
       </section>`;
   return `<div class="title-screen">
     <header class="logo">
-      <div class="sub">数字だけで遊ぶ、場を越えるポーカー</div>
+      <div class="sub">報酬と危険を量り、装備を整えて挑む</div>
       <h1>ダンジョン酒場</h1>
     </header>
     <section class="panel">
@@ -226,13 +239,14 @@ function renderTitle(): string {
 }
 
 function rulesBlock(): string {
+  const rw = DUNGEON_SIZES.map((n) => `${n}体＝${REWARD[n]}`).join('／');
   return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
-    <p>手札は冒険者（6〜13）の2枚。場はダンジョン（1〜5）の道4枚とボス2枚で、ハンドの初めに決まっている。</p>
-    <p>道は 3枚 → 1枚 と開き、そのたびにベットする。残りの道とボス2枚は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
-    <p><b>場の合計に届かなければ全滅</b>。生き残った中で、<b>手札の合計がいちばん高い</b>パーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
-    <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた札はめくらない。</p>
-    <p>ハンド中に一度だけ、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎ハンド入れ替わる。酒代は一杯5ゴールド（設定で変更可）で、ポットに入らず消える。誰に奢ったかは全員に見えるが、聞いた中身は本人だけ。</p>
-    <p>アンティは一定ハンドごとに倍になる。ゴールドが尽きたら脱落、最後の1人が勝ち。</p>
+    <p>決まった数のダンジョンを順に巡り、最後に<b>コインがいちばん多い人</b>の勝ち。コインが尽きて入場料も払えなくなったら脱落。</p>
+    <p>ダンジョンは魔物（1〜5、属性は獣・不死・竜・魔）が4〜7体。数が多いほど報酬が大きい（${rw}）。最初は最後の3体が伏せてあり、1回目の買い物のあとに1体が姿を見せる。最後の2体（ボス）は挑むまで分からない。</p>
+    <p>手札は冒険者（5〜12）の2枚。順番に<b>装備</b>を買って強くなれる。値段は1枚目3、2枚目5、3枚目7…と上がり、何が出るかは引くまで分からない。<b>武器</b>は+1〜+4。<b>護符</b>はその属性のいちばん強い魔物を1体無効にする。何枚買ったかは全員に見えるが、中身は本人だけ。</p>
+    <p>買い物が2回済んだら、<b>挑むか撤退するか</b>を決める。挑むなら入場料。撤退しても装備の代金は戻らない。</p>
+    <p>挑んだ人は、<b>手札＋武器 −（護符で無効にした後の魔物の合計）</b>が0以上なら踏破。踏破した中で値がいちばん高い人が報酬を取る。同点は山分け。誰も踏破できなければ報酬は出ない。</p>
+    <p>ダンジョンごとに一度、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎回入れ替わる。</p>
   </details>`;
 }
 
@@ -259,12 +273,12 @@ function renderLobby(r: RoomView): string {
       <div class="dim small">この4文字を仲間に伝えて、タイトルの「入る」から来てもらう</div>
     </section>
     <section class="panel">
-      <h2>席 <span class="num dim">${r.members.length}/4</span></h2>
+      <h2>席 <span class="num dim">${r.members.length}/5</span></h2>
       <ul class="members">${members}</ul>
       ${
         isHost
           ? `<div class="row">
-              <button class="btn small" data-act="add-cpu" ${r.members.length >= 4 ? 'disabled' : ''}>CPUを入れる</button>
+              <button class="btn small" data-act="add-cpu" ${r.members.length >= 5 ? 'disabled' : ''}>CPUを入れる</button>
               <button class="btn small ghost" data-act="remove-cpu" ${r.members.some((m) => m.cpu) ? '' : 'disabled'}>CPUを外す</button>
             </div>`
           : ''
@@ -293,22 +307,24 @@ function seatOrder(g: TableView): number[] {
   return out;
 }
 
+const revealing = (g: TableView) => g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && !!g.result);
+
 function outcomeLabel(g: TableView, i: number): string {
   const p = g.players[i];
   const r = g.result;
   if (p.out && !(r && r.eliminated.includes(i))) return '<span class="badge out">脱落</span>';
-  if (p.folded) return '<span class="badge dim">降りた</span>';
-  if (g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && r && r.foldWin == null)) {
-    if (p.fellAt) return `<span class="badge bad">${p.fellAt}枚目で全滅</span>`;
+  if (p.folded) return '<span class="badge dim">撤退</span>';
+  if (revealing(g) && p.challenged) {
+    if (p.fellAt) return `<span class="badge bad">${p.fellAt}体目で力尽きた</span>`;
     if (g.phase !== 'show' && r) {
-      const won = r.pots.some((pt) => pt.winners.includes(i));
-      const d = r.diff[i];
-      return `<span class="badge ${won ? 'good' : ''}">${won ? '勝ち' : '生還'}${d != null ? ` ${d + (r.F ?? 0)}` : ''}</span>`;
+      const won = r.winners.includes(i);
+      const m = r.margins[i];
+      return `<span class="badge ${won ? 'good' : ''}">${won ? '報酬獲得' : '踏破'}${m != null ? ` 余力${m}` : ''}</span>`;
     }
-    return '<span class="badge">生存中</span>';
+    return '<span class="badge">進行中</span>';
   }
-  if (r && r.foldWin === i && g.phase !== 'bet') return '<span class="badge good">総取り</span>';
-  if (p.allIn) return '<span class="badge gold">オールイン</span>';
+  if (p.challenged) return '<span class="badge gold">挑む</span>';
+  if (g.phase === 'shop' && p.acted) return '<span class="badge dim">準備完了</span>';
   return '';
 }
 
@@ -323,11 +339,11 @@ function deltaFloat(g: TableView, i: number): string {
 
 function timerBar(r: RoomView, i: number): string {
   const g = r.game!;
-  if (r.deadline == null || g.turn !== i || g.phase !== 'bet') return '';
+  if (r.deadline == null || g.turn !== i || !acting(g)) return '';
   return `<div class="timer" data-deadline="${r.deadline}" data-total="${r.members[i]?.connected ? r.tuning.actionSeconds * 1000 : 6000}"><i></i></div>`;
 }
 
-/** 全滅した人：落ちた瞬間だけ揺らし、その後は赤い枠のまま */
+/** 力尽きた人：落ちた瞬間だけ揺らし、その後は赤い枠のまま */
 function fellClass(g: TableView, i: number): string {
   const p = g.players[i];
   if (!p.fellAt) return '';
@@ -335,59 +351,82 @@ function fellClass(g: TableView, i: number): string {
   return before ? 'dead' : 'dead fell';
 }
 
+/** ソロのデバッグ：CPU の手札と装備を覗く */
+function peekOf(r: RoomView, i: number): { hand: number[] | null; equip: number[] | null } {
+  const g = r.game!;
+  const p = g.players[i];
+  const on = r.solo && dbg.peek && g.debug && !p.out;
+  return { hand: p.hand ?? (on ? g.debug!.hands[i] : null), equip: p.equip ?? (on ? g.debug!.equips[i] : null) };
+}
+
 function renderSeat(r: RoomView, i: number): string {
   const g = r.game!;
   const p = g.players[i];
   const m = r.members[i];
-  const turn = g.phase === 'bet' && g.turn === i;
-  const peek = r.solo && dbg.peek && g.debug && !p.out ? g.debug.hands[i] : null;
-  const hand = p.hand ?? peek;
-  const showHand = hand && hand.length;
+  const turn = acting(g) && g.turn === i;
+  const pk = peekOf(r, i);
+  const hand = pk.hand;
   const drank = p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : '';
   const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
   const cls = ['seat', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
   return `<div class="${cls}" data-seat="${i}">
-    ${g.button === i ? '<span class="dealer" title="ボタン">B</span>' : ''}
+    ${g.button === i ? '<span class="dealer" title="最初に動く人の右">B</span>' : ''}
     <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
     <div class="chips num">${p.chips}</div>
-    <div class="mini">${showHand ? hand!.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('') : p.out ? '' : '<span class="mc back"></span><span class="mc back"></span>'}</div>
-    <div class="state">${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}${outcomeLabel(g, i)}</div>
+    <div class="mini">${hand && hand.length ? hand.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('') : p.out ? '' : '<span class="mc back"></span><span class="mc back"></span>'}</div>
+    ${equipRow({ ...p, equip: pk.equip })}
+    <div class="state">${p.spent > 0 && acting(g) ? `<span class="bet num">−${p.spent}</span>` : ''}${outcomeLabel(g, i)}</div>
     ${drank}${hintPeek}
     ${timerBar(r, i)}
     ${deltaFloat(g, i)}
   </div>`;
 }
 
+/** 自分の装備で無効になる魔物（見えている分だけで判断） */
+function myKilled(g: TableView, board: (number | null)[]): number[] {
+  const me = g.players[g.you ?? 0];
+  if (revealing(g) && g.result && g.phase !== 'show') return g.result.killed[g.you ?? 0] ?? [];
+  return me.equip && !me.out && !me.folded ? killedBy(me.equip, board) : [];
+}
+
+/** 自分の今の余力（見えている魔物だけで計算） */
+function myMargin(g: TableView, board: (number | null)[]): number | null {
+  const me = g.players[g.you ?? 0];
+  if (!me.hand || me.out || me.folded) return null;
+  return margin(me.hand, me.equip ?? [], board);
+}
 
 function renderBoard(g: TableView): string {
   const shown = replayShown ?? g.shown;
-  const prevShown = replayShown != null ? replayShown - 1 : (prev?.game && prev.game.handNo === g.handNo ? prev.game.shown : 0);
-  const boardVals = replayShown != null && g.debug ? g.debug.board : g.board;
-  // 場は 道4枚＋ボス2枚。ボスは常に最後の2枚
-  const n = boardVals.length;
-  const bossAt = n - 2;
+  const prevShown = replayShown != null ? replayShown - 1 : prev?.game && prev.game.handNo === g.handNo ? prev.game.shown : 0;
+  const vals = replayShown != null && g.debug ? g.debug.board.map((c, i) => (i < shown ? c : null)) : g.board;
+  const n = vals.length;
+  const bAt = n - 2;
+  const killed = myKilled(g, vals);
   const cards: string[] = [];
   for (let i = 0; i < n; i++) {
-    const v = i < shown ? boardVals[i] : null;
-    const fresh = i < shown && i >= prevShown;
-    if (v != null) cards.push(card(v, 'dungeon', `${fresh ? 'flip' : ''} ${i >= bossAt ? 'boss-open' : ''} ${fresh && (i >= bossAt || v === 0) ? 'slam' : ''}`));
-    else if (i >= bossAt) cards.push(card(null, 'boss', g.phase === 'bet' ? 'breathe' : g.phase === 'show' ? 'tense' : ''));
+    const v = vals[i];
+    const fresh = v != null && i >= prevShown;
+    if (v != null) cards.push(card(v, 'dungeon', `${fresh ? 'flip' : ''} ${i >= bAt ? 'boss-open' : ''} ${fresh && i >= bAt ? 'slam' : ''} ${killed.includes(i) ? 'killed' : ''}`));
+    else if (i >= bAt) cards.push(card(null, 'boss', acting(g) ? 'breathe' : g.phase === 'show' ? 'tense' : ''));
     else cards.push(card(null, 'slot'));
   }
-  const F = sum(boardVals.slice(0, shown).filter((x): x is number => x != null));
+  const F = sum(vals.filter((x): x is number => x != null).map(dVal));
   const bumped = prev?.game && prev.game.handNo === g.handNo && prev.game.boardSum !== g.boardSum;
-  const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
+  const gone = g.phase === 'end' && g.result && g.result.winners.length === 0;
+  const mm = myMargin(g, vals);
   return `<section class="dungeon">
-    <div class="dlabel">ダンジョン<span class="dim">　伏せ ${n - Math.min(shown, n)} 枚</span></div>
-    <div class="cards"><div class="grp">${cards.slice(0, bossAt).join('')}</div><div class="grp bossgrp">${cards.slice(bossAt).join('')}</div></div>
+    <div class="dlabel">ダンジョン <b class="num">${g.handNo}</b>/${g.dungeons}<span class="dim">　魔物 ${n} 体・伏せ ${n - Math.min(shown, n)} 体</span></div>
+    <div class="cards"><div class="grp">${cards.slice(0, bAt).join('')}</div><div class="grp bossgrp">${cards.slice(bAt).join('')}</div></div>
     <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}">
-      <span class="fl">場の合計</span>
+      <span class="fl">見えている魔物</span>
       <span class="fn num">${F}</span>
-      ${shown < n ? `<span class="fq">＋伏せ札 ${n - shown}枚</span>` : '<span class="fq final">確定</span>'}
+      ${shown < n ? `<span class="fq">＋伏せ ${n - shown}体</span>` : '<span class="fq final">全員判明</span>'}
     </div>
-    <div class="pot ${potGone ? 'vanish' : ''}">
-      <span class="pl">ポット</span><span class="pn num">${g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot}</span>
-      ${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}
+    ${mm != null && !g.players[g.you ?? 0].folded ? `<div class="mymargin ${mm < 0 ? 'bad' : ''}">あなたの余力（見えている分）<b class="num">${mm >= 0 ? '+' : ''}${mm}</b></div>` : ''}
+    <div class="pot ${gone ? 'vanish' : ''}">
+      <span class="pl">報酬</span><span class="pn num">${g.reward}</span>
+      ${gone ? '<span class="pv">誰の手にも渡らなかった</span>' : ''}
     </div>
   </section>`;
 }
@@ -396,7 +435,7 @@ function renderTavern(r: RoomView): string {
   const g = r.game!;
   const you = g.you ?? 0;
   const me = g.players[you];
-  const canBuy = g.phase === 'bet' && me.drank == null && !me.folded && !me.out && !me.allIn && me.chips > g.drinkPrice;
+  const canBuy = canBuyDrink(g);
   const pats = g.patrons
     .map((pt, k) => {
       const buyers = pt.buyers.map((b) => (b === you ? 'あなた' : g.players[b].name));
@@ -411,12 +450,21 @@ function renderTavern(r: RoomView): string {
     .join('');
   const hint = g.myHint
     ? `<blockquote class="hint ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</blockquote>`
-    : `<div class="hint none">${canBuy ? 'ボスについて何か聞けるかもしれない' : me.drank == null && g.phase === 'bet' && !me.folded && !me.out ? 'ゴールドが足りないと奢れない' : ''}</div>`;
+    : `<div class="hint none">${canBuy ? 'ボスについて何か聞けるかもしれない' : me.drank == null && acting(g) && !me.folded && !me.out ? 'コインが足りないと奢れない' : ''}</div>`;
   return `<section class="tavern">
-    <div class="tlabel">酒場<span class="dim">　一杯 <b class="num">${g.drinkPrice}</b>（ポットに入らない）</span></div>
+    <div class="tlabel">酒場<span class="dim">　一杯 <b class="num">${g.drinkPrice}</b></span></div>
     <div class="patrons">${pats}</div>
     ${hint}
   </section>`;
+}
+
+function debugOdds(r: RoomView): string {
+  const g = r.game!;
+  const you = g.you ?? 0;
+  const me = g.players[you];
+  if (!r.solo || !dbg.bust || !me.hand || me.out || me.folded || !acting(g)) return '';
+  const o = estimate(situation(g, you), Math.random, 400);
+  return `<div class="risk num">踏破 ${Math.round(o.clear * 100)}%・報酬 ${Math.round(o.win * 100)}%</div>`;
 }
 
 function renderMe(r: RoomView): string {
@@ -424,19 +472,14 @@ function renderMe(r: RoomView): string {
   const you = g.you ?? 0;
   const me = g.players[you];
   const hand = me.hand ?? [];
-  let risk = '';
-  if (r.solo && dbg.bust && hand.length && !me.out && !me.folded && g.phase !== 'over') {
-    const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    const b = bustRate(sum(hand), boardTotalDist(g.board, hint));
-    risk = `<div class="risk num">全滅率 ${Math.round(b * 100)}%</div>`;
-  }
-  return `<section class="me ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
+  return `<section class="me ${g.turn === you && acting(g) ? 'turn' : ''} ${me.folded ? 'folded' : ''} ${fellClass(g, you)}" data-seat="${you}">
     <div class="hand">${hand.length ? hand.map((v) => card(v, 'adv', prev?.game?.handNo !== g.handNo ? 'deal' : '')).join('') : card(null, 'back') + card(null, 'back')}</div>
     <div class="info">
       <div class="who">${esc(me.name)}${g.button === you ? '<span class="dealer">B</span>' : ''}</div>
       <div class="chips num">${me.chips}</div>
-      <div class="state">${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}${outcomeLabel(g, you)}</div>
-      ${risk}
+      ${equipRow(me)}
+      <div class="state">${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}${outcomeLabel(g, you)}</div>
+      ${debugOdds(r)}
     </div>
     ${timerBar(r, you)}
     ${deltaFloat(g, you)}
@@ -451,44 +494,32 @@ function renderActions(r: RoomView): string {
   if (g.phase === 'over') return '';
   if (g.phase === 'end') {
     const ready = r.ready.includes(you);
-    return `<div class="actions"><button class="btn primary wide" data-act="next" ${ready ? 'disabled' : ''}>${ready ? 'ほかの人を待っています' : '次のハンドへ'}${r.nextAt ? ` <span class="num countdown" data-until="${r.nextAt}"></span>` : ''}</button></div>`;
+    const last = g.handNo >= g.dungeons;
+    return `<div class="actions"><button class="btn primary wide" data-act="next" ${ready ? 'disabled' : ''}>${ready ? 'ほかの人を待っています' : last ? '結果を見る' : '次のダンジョンへ'}${r.nextAt ? ` <span class="num countdown" data-until="${r.nextAt}"></span>` : ''}</button></div>`;
   }
   if (!L) {
     let msg = '';
-    if (g.phase === 'runout') msg = '全員オールイン。場をめくる…';
-    else if (g.phase === 'show') msg = g.shown >= g.board.length - 1 ? '最後の1枚…' : g.shown >= g.board.length - 2 ? 'ボスをめくる…' : '伏せた札をめくる…';
+    if (g.phase === 'show') msg = g.shown >= g.board.length - 1 ? '最後の1体…' : g.shown >= g.board.length - 2 ? 'ボスが現れる…' : '奥へ進む…';
     else if (me.out) msg = '脱落しました。観戦中';
-    else if (me.folded) msg = 'このハンドは降りています';
-    else if (me.allIn) msg = 'オールイン中';
-    else msg = `${esc(g.players[g.turn]?.name ?? '')}の番`;
+    else if (me.folded) msg = 'このダンジョンからは撤退しました';
+    else msg = `${esc(g.players[g.turn]?.name ?? '')}が${g.phase === 'shop' ? '装備を選んでいる' : '挑むか考えている'}`;
     return `<div class="actions wait">${msg}</div>`;
   }
-  const pot = g.pot;
-  const min = L.raiseMin;
-  const max = L.raiseMax;
-  if (raiseTo == null || raiseTo < min || raiseTo > max) raiseTo = Math.min(max, Math.max(min, g.currentBet + Math.round(pot * 0.6)));
-  const quick = [
-    ['最小', min],
-    ['ポット半分', g.currentBet + Math.round(pot / 2)],
-    ['ポット', g.currentBet + pot],
-    ['オールイン', max],
-  ] as const;
-  const callLabel = L.check ? 'チェック' : L.call >= me.chips ? `オールイン ${L.call}` : `コール ${L.call}`;
+  if (L.phase === 'shop') {
+    const why = !L.canBuy ? (g.equipLeft === 0 ? '売り切れ' : 'コイン不足') : '';
+    return `<div class="actions">
+      <div class="dim small center">${g.street === 0 ? '買い物（1回目）' : '買い物（2回目・最後）'}　装備の残り ${g.equipLeft} 枚</div>
+      <div class="row">
+        <button class="btn gold" data-act="buy" ${L.canBuy ? '' : 'disabled'}>装備を買う <span class="num">${L.price}</span>${why ? `<span class="dim small">（${why}）</span>` : ''}</button>
+        <button class="btn" data-act="pass">${me.equipCount ? '準備を終える' : '買わない'}</button>
+      </div>
+    </div>`;
+  }
   return `<div class="actions">
-    ${
-      raiseOpen && L.canRaise
-        ? `<div class="raise">
-            <div class="raise-top"><span class="dim">レイズ額（このラウンドの合計）</span><output class="num" id="raise-out">${raiseTo}</output></div>
-            <input type="range" id="raise" min="${min}" max="${max}" step="1" value="${raiseTo}" aria-label="レイズ額">
-            <div class="quick">${quick.map(([l, v]) => `<button class="btn small ghost" data-act="quick" data-v="${Math.min(max, Math.max(min, v))}">${l}</button>`).join('')}</div>
-            <div class="row"><button class="btn ghost" data-act="raise-cancel">戻る</button><button class="btn gold" data-act="raise-go">${raiseTo === max ? 'オールイン' : 'レイズ'} <span class="num">${raiseTo}</span></button></div>
-          </div>`
-        : `<div class="row three">
-            <button class="btn" data-act="fold">${L.check ? '降りる' : '降りる'}</button>
-            <button class="btn call" data-act="call">${callLabel}</button>
-            ${L.canRaise ? `<button class="btn gold" data-act="raise-open">${g.currentBet === 0 ? 'ベット' : 'レイズ'}</button>` : '<button class="btn" disabled>レイズ</button>'}
-          </div>`
-    }
+    <div class="row">
+      <button class="btn" data-act="retreat">撤退する</button>
+      <button class="btn gold" data-act="go" ${L.canGo ? '' : 'disabled'}>挑む${L.entry ? `（入場料 <span class="num">${L.entry}</span>）` : ''}</button>
+    </div>
   </div>`;
 }
 
@@ -496,26 +527,21 @@ function renderResultSheet(g: TableView): string {
   if (g.phase !== 'end' || !g.result) return '';
   const r = g.result;
   const you = g.you ?? 0;
+  const nm = (i: number) => (i === you ? 'あなた' : esc(g.players[i].name));
   let head: string;
-  if (r.foldWin != null) head = `${r.foldWin === you ? 'あなた' : esc(g.players[r.foldWin].name)}が総取り。伏せ札はめくらない`;
-  else {
-    const winners = new Set(r.pots.flatMap((p) => p.winners));
-    if (winners.size === 0) head = '全員が全滅。ポットは消えた';
-    else head = `${[...winners].map((w) => (w === you ? 'あなた' : esc(g.players[w].name))).join('・')}の勝ち`;
-  }
-  const pots =
-    r.foldWin == null && r.pots.length > 1
-      ? `<ul class="pots">${r.pots
-          .map((p, k) => `<li><span>${k === 0 ? 'メイン' : `サイド${k}`}</span><span class="num">${p.amount}</span><span>${p.vanished ? '<em class="bad">消滅</em>' : p.winners.map((w) => esc(g.players[w].name)).join('・')}</span></li>`)
-          .join('')}</ul>`
-      : '';
+  if (r.winners.length) head = `${r.winners.map(nm).join('・')}が報酬 ${r.reward} を獲得`;
+  else if (r.margins.some((m) => m != null)) head = '誰も踏破できなかった';
+  else head = '誰も挑まなかった';
+  const rows = r.margins
+    .map((m, i) => (m == null ? '' : `<li><span>${nm(i)}</span><span class="num">${m >= 0 ? '+' : ''}${m}</span><span>${r.winners.includes(i) ? '<em class="good">獲得</em>' : m < 0 ? '<em class="bad">力尽きた</em>' : '踏破'}</span></li>`))
+    .join('');
   const mine = r.delta[you];
   const enter = prev?.game?.phase !== 'end' || prev.game.handNo !== g.handNo;
   return `<div class="sheet ${enter ? 'enter' : ''}">
     <div class="sheet-head">${head}</div>
-    ${r.F != null ? `<div class="dim small">場の合計 <b class="num">${r.F}</b>${r.vanished ? `　消えたゴールド <b class="num bad">${r.vanished}</b>` : ''}</div>` : ''}
-    ${pots}
-    <div class="mine-delta ${mine > 0 ? 'good' : mine < 0 ? 'bad' : ''}">このハンドの収支 <b class="num">${mine > 0 ? '+' : ''}${mine}</b></div>
+    <div class="dim small">魔物の合計 <b class="num">${r.F}</b>　余力＝手札＋武器−（護符で消した後の魔物）</div>
+    ${rows ? `<ul class="pots">${rows}</ul>` : ''}
+    <div class="mine-delta ${mine > 0 ? 'good' : mine < 0 ? 'bad' : ''}">このダンジョンの収支 <b class="num">${mine > 0 ? '+' : ''}${mine}</b></div>
   </div>`;
 }
 
@@ -524,15 +550,15 @@ function renderOver(r: RoomView): string {
   const you = g.you ?? 0;
   const order = g.players.map((_, i) => i).sort((a, b) => g.players[b].chips - g.players[a].chips);
   const head = g.draw ? '引き分け' : g.winner === you ? 'あなたの勝ち' : `${esc(g.players[g.winner ?? 0].name)}の勝ち`;
-  const start = g.tuning.startingChips * g.players.length;
   return `<div class="over ${prev?.game?.phase !== 'over' ? 'enter' : ''}">
     <div class="over-head ${g.winner === you ? 'win' : ''}">${head}</div>
-    <div class="dim">${g.draw ? '全員のゴールドが同時に尽きた' : `${g.handNo} ハンドで決着`}</div>
+    <div class="dim">${g.handNo} のダンジョンを巡った</div>
     <ol class="ranking">${order.map((i) => `<li class="${i === g.winner ? 'top' : ''}"><span>${esc(g.players[i].name)}${i === you ? '（あなた）' : ''}</span><span class="num">${g.players[i].chips}</span></li>`).join('')}</ol>
     <div class="stats">
-      <div><span class="dim">ポットごと消えた</span><b class="num">${g.stats.vanished}</b></div>
-      <div><span class="dim">酒代で消えた</span><b class="num">${g.stats.drinks}</b></div>
-      <div><span class="dim">卓から消えた割合</span><b class="num">${Math.round(((g.stats.vanished + g.stats.drinks) / start) * 100)}%</b></div>
+      <div><span class="dim">装備に使った</span><b class="num">${g.stats.spent}</b></div>
+      <div><span class="dim">入場料と酒代</span><b class="num">${g.stats.entry + g.stats.drinks}</b></div>
+      <div><span class="dim">手にした報酬</span><b class="num">${g.stats.rewards}</b></div>
+      <div><span class="dim">取られなかった報酬</span><b class="num">${g.stats.unclaimed}</b></div>
     </div>
     <div class="row">
       ${r.you === r.host ? `<button class="btn primary" data-act="rematch">${r.solo ? 'もう一度' : '待合室に戻る'}</button>` : '<span class="dim">部屋主の操作を待っています</span>'}
@@ -545,15 +571,21 @@ function renderDebug(r: RoomView): string {
   if (!r.solo) return '';
   const box = (k: keyof typeof dbg, l: string) => `<label class="chk"><input type="checkbox" data-dbg="${k}" ${dbg[k] ? 'checked' : ''}> ${l}</label>`;
   return `<details class="panel debug" data-k="debug"><summary>デバッグ</summary>
-    ${box('bust', '自分の全滅率を表示')}
-    ${box('peek', 'CPUの手札と聞いたヒントを見る')}
+    ${box('bust', '自分の踏破の見込みを表示')}
+    ${box('peek', 'CPUの手札・装備と聞いたヒントを見る')}
     ${box('kinds', '客のヒントの種類を見る')}
     <div class="row wrap">
       <button class="btn small ghost" data-fx="flip">伏せ札のめくりを再生</button>
-      <button class="btn small ghost" data-fx="vanish">ポット消滅を再生</button>
-      <button class="btn small ghost" data-fx="fell">全滅の演出を再生</button>
+      <button class="btn small ghost" data-fx="vanish">報酬が消える演出を再生</button>
+      <button class="btn small ghost" data-fx="fell">力尽きる演出を再生</button>
     </div>
   </details>`;
+}
+
+function metaLine(g: TableView): string {
+  return `<span>ダンジョン <b class="num">${g.handNo}</b>/${g.dungeons}</span>
+    <span>報酬 <b class="num">${g.reward}</b></span>
+    <span class="dim">${g.phase === 'shop' ? (g.street === 0 ? '買い物1' : '買い物2') : g.phase === 'decide' ? '挑むか撤退か' : g.phase === 'show' ? '踏破' : ''}</span>`;
 }
 
 function renderGame(r: RoomView): string {
@@ -566,11 +598,7 @@ function renderGame(r: RoomView): string {
   return `<div class="game phase-${g.phase}">
     <header class="bar">
       <button class="btn ghost small" data-act="leave" aria-label="退出">退出</button>
-      <div class="meta">
-        <span>ハンド <b class="num">${g.handNo}</b></span>
-        <span>アンティ <b class="num">${g.ante}</b></span>
-        <span class="dim">あと ${g.handsToIncrease} ハンドで <b class="num">${g.nextAnte}</b></span>
-      </div>
+      <div class="meta">${metaLine(g)}</div>
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${r.solo ? '' : `<div class="roomcode dim small">合言葉 <b class="num">${esc(r.code)}</b></div>`}
@@ -586,26 +614,26 @@ function renderGame(r: RoomView): string {
   </div>`;
 }
 
-
 // ---------- 3D の卓（HUD） ----------
 function canBuyDrink(g: TableView): boolean {
   const me = g.players[g.you ?? 0];
-  return g.phase === 'bet' && me.drank == null && !me.folded && !me.out && !me.allIn && me.chips > g.drinkPrice;
+  return acting(g) && me.drank == null && !me.folded && !me.out && me.chips >= g.drinkPrice;
 }
 
 function seatTag(r: RoomView, i: number): string {
   const g = r.game!;
   const p = g.players[i];
   const m = r.members[i];
-  const turn = g.phase === 'bet' && g.turn === i;
-  const peek = r.solo && dbg.peek && g.debug && !p.out ? g.debug.hands[i] : null;
-  const hand = p.hand ?? peek;
+  const turn = acting(g) && g.turn === i;
+  const pk = peekOf(r, i);
+  const hand = pk.hand;
   const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
   const cls = ['tag3d', 'seat3d', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
   return `<div class="${cls}" data-anchor="seat-${i}">
     <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
-    <div class="line"><span class="chips num">${p.chips}</span>${p.bet > 0 ? `<span class="bet num">${p.bet}</span>` : ''}</div>
-    ${hand && hand.length ? `<div class="mini">${hand.map((v) => `<span class="mc ${p.hand ? '' : 'ghost'}">${v}</span>`).join('')}</div>` : ''}
+    <div class="line"><span class="chips num">${p.chips}</span>${p.spent > 0 && acting(g) ? `<span class="bet num">−${p.spent}</span>` : ''}</div>
+    ${hand && hand.length && !p.hand ? `<div class="mini">${hand.map((v) => `<span class="mc ghost">${v}</span>`).join('')}</div>` : ''}
+    ${equipRow({ ...p, equip: pk.equip })}
     <div class="state">${outcomeLabel(g, i)}</div>
     ${p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : ''}${hintPeek}
     ${timerBar(r, i)}
@@ -634,14 +662,15 @@ function patronTag(r: RoomView, k: number): string {
 
 function boardTag(g: TableView): string {
   const shown = replayShown ?? g.shown;
-  const vals = replayShown != null && g.debug ? g.debug.board : g.board;
-  const F = sum(vals.slice(0, shown).filter((x): x is number => x != null));
+  const vals = replayShown != null && g.debug ? g.debug.board.map((c, i) => (i < shown ? c : null)) : g.board;
+  const F = sum(vals.filter((x): x is number => x != null).map(dVal));
   const bumped = prev?.game && prev.game.handNo === g.handNo && prev.game.boardSum !== g.boardSum;
-  const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
-  const pot = g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot;
+  const gone = g.phase === 'end' && g.result && g.result.winners.length === 0;
+  const mm = myMargin(g, vals);
+  const killed = myKilled(g, vals);
   return `<div class="board3d" data-anchor="board" data-align="below">
-    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= vals.length ? 'final' : ''}">${shown < vals.length ? `＋伏せ ${vals.length - shown}枚` : '確定'}</span></div>
-    <div class="pot ${potGone ? 'vanish' : ''}"><span class="pl">ポット</span><span class="pn num">${pot}</span>${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}</div>
+    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">見えている魔物</span><span class="fn num">${F}</span><span class="fq ${shown >= vals.length ? 'final' : ''}">${shown < vals.length ? `＋伏せ ${vals.length - shown}体` : '全員判明'}</span></div>
+    <div class="pot ${gone ? 'vanish' : ''}"><span class="pl">報酬</span><span class="pn num">${g.reward}</span>${gone ? '<span class="pv">誰の手にも渡らなかった</span>' : ''}${mm != null ? `<span class="mymargin ${mm < 0 ? 'bad' : ''}">あなたの余力 <b class="num">${mm >= 0 ? '+' : ''}${mm}</b>${killed.length ? `<span class="dim">（護符で${killed.length}体無効）</span>` : ''}</span>` : ''}</div>
   </div>`;
 }
 
@@ -650,11 +679,6 @@ function renderHud(r: RoomView): string {
   const you = g.you ?? 0;
   const me = g.players[you];
   const log = g.log.slice().reverse().map((l) => `<div class="${l.k ?? ''}">${esc(l.t)}</div>`).join('');
-  let risk = '';
-  if (r.solo && dbg.bust && me.hand?.length && !me.out && !me.folded && g.phase !== 'over') {
-    const hint = g.myHint ? parseHint(g.myHint.line) : null;
-    risk = `<span class="risk num">全滅率 ${Math.round(bustRate(sum(me.hand), boardTotalDist(g.board, hint)) * 100)}%</span>`;
-  }
   const hintLine = g.myHint
     ? `<div class="hintline ${prev?.game?.myHint ? '' : 'enter'}"><span class="who">${esc(g.patrons[g.myHint.patron].name)}</span>「${esc(g.myHint.line)}」</div>`
     : canBuyDrink(g) && !lookCounter
@@ -662,19 +686,11 @@ function renderHud(r: RoomView): string {
       : '';
   return `<header class="bar3d">
       <button class="btn ghost small" data-act="leave">退出</button>
-      <div class="meta">
-        <span>ハンド <b class="num">${g.handNo}</b></span>
-        <span>アンティ <b class="num">${g.ante}</b></span>
-        <span class="dim">あと${g.handsToIncrease}で <b class="num">${g.nextAnte}</b></span>
-        ${r.solo ? '' : `<span class="dim">合言葉 <b class="num">${esc(r.code)}</b></span>`}
-      </div>
+      <div class="meta">${metaLine(g)}${r.solo ? '' : `<span class="dim">合言葉 <b class="num">${esc(r.code)}</b></span>`}</div>
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${boardTag(g)}
-    ${(() => {
-      const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && g.result?.foldWin == null);
-      return me.hand?.length && !me.out && !me.folded && !showdown ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : '';
-    })()}
+    ${me.hand?.length && !me.out && !me.folded && !revealing(g) ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : ''}
     ${seatOrder(g).map((i) => seatTag(r, i)).join('')}
     ${g.patrons.map((_, k) => patronTag(r, k)).join('')}
     <button class="btn look-btn" data-act="look">${lookCounter ? '卓へ戻る' : 'カウンターを見る'}</button>
@@ -682,12 +698,13 @@ function renderHud(r: RoomView): string {
     <div class="dock">
       ${g.phase === 'end' ? renderResultSheet(g) : ''}
       ${hintLine}
-      <div class="me3d ${g.turn === you && g.phase === 'bet' ? 'turn' : ''} ${fellClass(g, you)}">
+      <div class="me3d ${g.turn === you && acting(g) ? 'turn' : ''} ${fellClass(g, you)}">
         <span class="who">${esc(me.name)}</span>
         <span class="chips num">${me.chips}</span>
-        ${me.bet > 0 ? `<span class="bet num">${me.bet}</span>` : ''}
+        ${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}
+        ${equipRow(me)}
         ${outcomeLabel(g, you)}
-        ${risk}
+        ${debugOdds(r)}
         ${timerBar(r, you)}
         ${deltaFloat(g, you)}
       </div>
@@ -765,7 +782,7 @@ function render() {
   tickTimers();
 }
 
-/** 持ち時間バーと「次のハンドまで」の秒数だけを更新する */
+/** 持ち時間バーと「次のダンジョンまで」の秒数だけを更新する */
 function tickTimers() {
   const now = Date.now();
   app.querySelectorAll<HTMLElement>('.timer').forEach((el) => {
@@ -810,23 +827,11 @@ app.addEventListener('click', (ev) => {
       return conn?.send({ type: 'removeCpu' });
     case 'start':
       return conn?.send({ type: 'start' });
-    case 'fold':
-      return conn?.send({ type: 'act', action: g?.legal?.check ? { type: 'fold' } : { type: 'fold' } });
-    case 'call':
-      return conn?.send({ type: 'act', action: { type: 'call' } });
-    case 'raise-open':
-      raiseOpen = true;
-      return render();
-    case 'raise-cancel':
-      raiseOpen = false;
-      return render();
-    case 'quick':
-      raiseTo = Number(t.dataset.v);
-      return render();
-    case 'raise-go':
-      raiseOpen = false;
-      if (raiseTo != null) conn?.send({ type: 'act', action: { type: 'raise', to: raiseTo } });
-      return;
+    case 'buy':
+    case 'pass':
+    case 'go':
+    case 'retreat':
+      return conn?.send({ type: 'act', action: { type: act } });
     case 'drink':
       return conn?.send({ type: 'drink', patron: Number(t.dataset.patron) });
     case 'next':
@@ -854,14 +859,6 @@ app.addEventListener('input', (ev) => {
   if (el.id === 'name') {
     myName = el.value;
     save('profile', { name: myName });
-    return;
-  }
-  if (el.id === 'raise') {
-    raiseTo = Number(el.value);
-    const out = document.getElementById('raise-out');
-    if (out) out.textContent = el.value;
-    const go = app.querySelector('[data-act="raise-go"]');
-    if (go && room?.game?.legal) go.innerHTML = `${raiseTo === room.game.legal.raiseMax ? 'オールイン' : 'レイズ'} <span class="num">${raiseTo}</span>`;
     return;
   }
   const out = el.parentElement?.querySelector('output');
@@ -904,7 +901,7 @@ function playFx(fx: string) {
   if (fx === 'flip') {
     if (!g.debug) return;
     const steps: number[] = [];
-    for (let n = 4; n <= g.debug.board.length; n++) steps.push(n);
+    for (let n = g.debug.board.length - 2; n <= g.debug.board.length; n++) steps.push(n);
     steps.forEach((n, k) =>
       setTimeout(() => {
         replayShown = n;

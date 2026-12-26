@@ -9,6 +9,10 @@ import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
 import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
 import { CARD_LAYER, PixelPass } from './pixelpass';
+import { ATTR_MARK, dAttr, dVal } from '../rules/cards';
+
+/** 属性の色（獣・不死・竜・魔） */
+export const ATTR_COLOR = ['#8fd17a', '#cdb8f0', '#ff8a6a', '#7fc0ff'];
 
 const TABLE_Y = 0.76;
 const RX = 1.55;
@@ -148,17 +152,36 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
     ctx.shadowColor = pal.glow;
     ctx.shadowBlur = 24;
     ctx.fillStyle = pal.ink;
-    ctx.font = NUM_FONT(v >= 10 ? 130 : 170);
-    ctx.fillText(String(v), w / 2, h / 2 + 8);
+    // ダンジョンのカードは「属性×10＋数字」。数字と属性の印を描く
+    const monster = kind !== 'adv';
+    const num = monster ? dVal(v) : v;
+    ctx.font = NUM_FONT(num >= 10 ? 130 : 170);
+    ctx.fillText(String(num), w / 2, h / 2 + (monster ? -14 : 8));
     ctx.shadowBlur = 0;
+    if (monster) {
+      const col = ATTR_COLOR[dAttr(v)];
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath();
+      ctx.arc(w / 2, h - 92, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.font = '800 62px "Shippori Mincho B1", serif';
+      ctx.fillText(ATTR_MARK[dAttr(v)], w / 2, h - 90);
+      ctx.fillStyle = pal.ink;
+    }
     // 隅の数字は大きめに（めくって覗いたときに読めるように）
-    ctx.font = NUM_FONT(v >= 10 ? 66 : 84);
-    ctx.fillText(String(v), 56, 72);
-    ctx.save();
-    ctx.translate(w - 56, h - 72);
-    ctx.rotate(Math.PI);
-    ctx.fillText(String(v), 0, 0);
-    ctx.restore();
+    ctx.font = NUM_FONT(num >= 10 ? 66 : 84);
+    ctx.fillText(String(num), 56, 72);
+    if (!monster) {
+      ctx.save();
+      ctx.translate(w - 56, h - 72);
+      ctx.rotate(Math.PI);
+      ctx.fillText(String(num), 0, 0);
+      ctx.restore();
+    }
   });
   faceCache.set(key, t);
   return t;
@@ -1499,8 +1522,8 @@ export class TavernScene {
       const visible = p.hand ?? (i !== you ? opts.peek?.[i] : null) ?? null;
       if (i === you) {
         // 自分の手札は伏せたまま。押している間だけ覗き、ショーダウンで表に返す
-        const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && !!g.result && g.result.foldWin == null);
-        const open = showdown && !p.folded && !p.out;
+        const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && !!g.result);
+        const open = showdown && p.challenged && !p.folded && !p.out;
         cards.forEach((c, k) => {
           if (visible) c.setFace('adv', visible[k]);
           if (open && !c.faceUp) {
@@ -1539,7 +1562,8 @@ export class TavernScene {
 
     // チップ
     const chipsNow = g.players.map((p) => p.chips);
-    const betsNow = g.players.map((p) => p.bet);
+    // 席の前には、このダンジョンで使ったコイン（装備・入場料）を置く
+    const betsNow = g.players.map((p) => (g.phase === 'end' || g.phase === 'over' ? 0 : p.spent));
     g.players.forEach((_, i) => {
       if (!last || last.chips[i] !== chipsNow[i] || this.seatChips[i].children.length === 0) buildChips(this.seatChips[i], chipsNow[i]);
       if (!last || last.bets[i] !== betsNow[i]) {
@@ -1547,14 +1571,12 @@ export class TavernScene {
         buildChips(this.seatBets[i], betsNow[i]);
       }
     });
-    // ポット（ベット中は前のラウンドまでの分を中央に置く）
-    const potShown = g.phase === 'end' || g.phase === 'over' ? 0 : g.pot - betsNow.reduce((a, b) => a + b, 0);
+    // 中央には報酬を置く。踏破した人へ滑らせ、誰も踏破できなければ消える
+    const potShown = g.phase === 'end' || g.phase === 'over' ? 0 : g.reward;
     if (g.phase === 'end' && last && last.phase !== 'end' && g.result) {
-      const res = g.result;
-      const winners = [...new Set(res.pots.flatMap((p) => p.winners))];
-      if (res.vanished > 0 && winners.length === 0) this.vanishPot(now);
-      else if (winners.length) this.slidePot(this.seatChips[winners[0]].position, now);
-      else buildChips(this.pot, 0);
+      const winners = g.result.winners;
+      if (winners.length === 0) this.vanishPot(now);
+      else this.slidePot(this.seatChips[winners[0]].position, now);
     } else if (!last || last.pot !== potShown) {
       buildChips(this.pot, potShown, true);
       this.pot.scale.setScalar(1);
@@ -1562,7 +1584,7 @@ export class TavernScene {
     }
 
     // 手番とボタン
-    if (g.phase === 'bet' && g.turn >= 0) {
+    if ((g.phase === 'shop' || g.phase === 'decide') && g.turn >= 0) {
       this.turnRing.visible = true;
       this.turnRing.position.copy(this.seatChips[g.turn].position).setY(TABLE_Y + 0.002);
     } else this.turnRing.visible = false;

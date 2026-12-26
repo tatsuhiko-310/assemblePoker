@@ -1,8 +1,7 @@
-// CPU。自分の手札・公開済みの場・聞いたヒントだけを使い、場の分布を厳密に計算して判断する。
-import { sum } from '../rules/cards';
+// CPU。自分から見えるものだけで、装備を買うか・挑むかを期待値で決める。
 import type { Hint } from '../rules/hints';
 import type { RandomFn } from '../rules/random';
-import { boardTotalDist, bustRate, equity, opponentHandDist } from './odds';
+import { estimate, estimateWithOneMore, type Situation } from './odds';
 import type { Action } from './table';
 import type { TableView } from './view';
 
@@ -19,55 +18,43 @@ export function parseHint(line: string): Hint | null {
   return null;
 }
 
-export interface BotThought {
-  bust: number;
-  equity: number;
-}
-
-export function think(v: TableView, seat: number): BotThought {
+/** その席から見た状況 */
+export function situation(v: TableView, seat: number): Situation {
   const me = v.players[seat];
-  const H = sum(me.hand ?? []);
-  const hint = v.myHint ? parseHint(v.myHint.line) : null;
-  const dist = boardTotalDist(v.board, hint);
-  const opponents = v.players.filter((p, i) => i !== seat && !p.out && !p.folded).length;
-  return { bust: bustRate(H, dist), equity: equity(H, dist, opponentHandDist(me.hand ?? []), Math.max(1, opponents)) };
+  // まだ撤退していない相手は挑んでくるものとみなす（挑むと決めた相手はもちろん）
+  const rivals = v.players.filter((p, i) => i !== seat && !p.out && !p.folded).map((p) => p.equipCount);
+  return { board: v.board, hand: me.hand ?? [], equip: me.equip ?? [], hint: v.myHint ? parseHint(v.myHint.line) : null, rivals };
 }
 
 /** 酒を頼むか。頼むなら客の番号 */
 export function botDrink(v: TableView, seat: number, rand: RandomFn): number | null {
   const me = v.players[seat];
-  if (v.phase !== 'bet' || me.drank !== null || me.folded || me.allIn || me.out) return null;
-  if (me.chips <= v.drinkPrice * 5) return null;
-  const { bust } = think(v, seat);
-  // 生死が読めないときだけ、強気なほど頼みやすい
-  if (bust < 0.12 || bust > 0.88) return null;
+  if ((v.phase !== 'shop' && v.phase !== 'decide') || me.drank !== null || me.folded || me.out) return null;
+  if (me.chips < v.drinkPrice + v.entryFee + 6 || v.reward < 16) return null;
+  const { clear } = estimate(situation(v, seat), rand, 60);
+  // 踏破できるかどうか読めないときだけ、強気なほど頼みやすい
+  if (clear < 0.2 || clear > 0.8) return null;
   const a = v.tuning.aggression / 100;
-  if (rand() > 0.1 + 0.2 * a) return null;
+  if (rand() > 0.15 + 0.25 * a) return null;
   return Math.floor(rand() * v.patrons.length);
 }
 
 export function botAct(v: TableView, seat: number, rand: RandomFn): Action {
   const L = v.legal;
-  if (!L) return { type: 'fold' };
-  const me = v.players[seat];
+  if (!L) return { type: 'pass' };
   const a = v.tuning.aggression / 100;
-  const { bust, equity: eq } = think(v, seat);
-  const pot = v.pot;
-  const toCall = L.call;
-  const bluff = rand() < a * 0.18 * (1 - bust);
-  const sizeTo = (frac: number) => {
-    const want = v.currentBet + Math.max(v.minRaise, Math.round(pot * frac));
-    return Math.min(L.raiseMax, Math.max(L.raiseMin, want));
-  };
-  const strong = 0.62 - 0.15 * a;
-  if (toCall === 0) {
-    if (L.canRaise && (eq > strong || bluff)) return { type: 'raise', to: sizeTo(0.4 + 0.5 * a + (eq > 0.85 ? 0.4 : 0)) };
-    return { type: 'check' };
+  const sit = situation(v, seat);
+  const now = estimate(sit, rand);
+  if (L.phase === 'decide') {
+    if (!L.canGo) return { type: 'retreat' };
+    // 期待できる報酬が入場料を上回れば挑む（強気なほど甘く見る）
+    return now.win * v.reward * (0.85 + 0.3 * a) > L.entry ? { type: 'go' } : { type: 'retreat' };
   }
-  const odds = toCall / (pot + toCall);
-  // 払う額が持ち分に対して大きいほど慎重に
-  const commit = toCall / Math.max(1, me.chips + me.bet);
-  if (eq < odds * (0.9 + commit * 0.6 - a * 0.2) && !bluff) return { type: 'fold' };
-  if (L.canRaise && eq > strong + 0.12 && rand() < 0.5 + 0.4 * a) return { type: 'raise', to: sizeTo(0.6 + 0.5 * a) };
-  return { type: 'call' };
+  if (!L.canBuy) return { type: 'pass' };
+  // 入場料を払えなくなる買い方はしない
+  const me = v.players[seat];
+  if (me.chips - L.price < L.entry) return { type: 'pass' };
+  const more = estimateWithOneMore(sit, rand);
+  const gain = (more.win - now.win) * v.reward * (0.85 + 0.3 * a) - L.price;
+  return gain > 0 ? { type: 'buy' } : { type: 'pass' };
 }

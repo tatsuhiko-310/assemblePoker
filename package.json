@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "ダンジョン酒場 — 数字カードだけで遊ぶ、場の合計を越えるポーカー（2〜4人・オンライン/CPU対戦）",
+  "description": "ダンジョン酒場 — 報酬と危険を量り、装備を整えてダンジョンに挑むカードゲーム（2〜5人・オンライン/CPU対戦）",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

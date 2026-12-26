@@ -21,7 +21,7 @@ export interface RoomView {
   game: TableView | null;
   /** 現在の手番の締め切り（epoch ms）。オンラインのみ */
   deadline: number | null;
-  /** 次のハンドへ進む予定時刻 */
+  /** 次のダンジョンへ進む予定時刻 */
   nextAt: number | null;
   /** 「次へ」を押した席 */
   ready: number[];

@@ -2,47 +2,65 @@ import { describe, expect, it } from 'vitest';
 import { Table, type TableState } from '../src/game/table';
 import { viewFor } from '../src/game/view';
 import { botAct, botDrink, parseHint } from '../src/game/bot';
-import { DEFAULT_TUNING, anteFor, clampTuning, handsUntilIncrease } from '../src/rules/params';
+import { estimate } from '../src/game/odds';
+import { DEFAULT_TUNING, clampTuning } from '../src/rules/params';
 import { createRng } from '../src/rules/random';
-import { boardTotalDist, bustRate } from '../src/game/odds';
 import { hintLikelihood, makeHint } from '../src/rules/hints';
-import { dealBoard, dungeonDeck, sum, visibleBoard } from '../src/rules/cards';
-import { shuffle } from '../src/rules/random';
+import { adventurerDeck, charm, dCard, dungeonDeck, equipDeck, equipPrice, killedBy, margin, sum } from '../src/rules/cards';
 
 const seats = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, cpu: true }));
-const totalChips = (t: Table) => sum(t.s.players.map((p) => p.chips)) + t.pot;
 
-/** 卓を作り、場と手札を指定した状態に差し替える */
+/** 卓を作り、ダンジョンと手札を指定した状態に差し替える */
 function rigged(n: number, board: number[], hands: number[][], chips?: number[]) {
   const t = Table.create({ ...DEFAULT_TUNING, players: n }, seats(n), 1);
   t.s.board = board;
+  t.s.reward = 24;
+  t.s.shown = board.length - 3;
   t.s.players.forEach((p, i) => {
     p.hand = hands[i];
-    if (chips) {
-      const back = p.paid;
-      p.chips = chips[i] - back;
-    }
+    if (chips) p.chips = chips[i];
   });
   return t;
 }
 
-function playToEnd(t: Table) {
+/** 手番の人に順に行動させる。plan(i) が返す行動、なければ買い物は終え、挑む */
+function playToEnd(t: Table, plan: (i: number, t: Table) => 'buy' | 'pass' | 'go' | 'retreat' | null = () => null) {
   let guard = 0;
-  while (t.s.phase !== 'end' && guard++ < 50) {
-    if (t.s.phase === 'bet') t.act(t.s.turn, t.legal(t.s.turn)!.check ? { type: 'check' } : { type: 'call' });
-    else t.auto();
+  while (t.s.phase !== 'end' && guard++ < 200) {
+    if (t.s.phase === 'shop' || t.s.phase === 'decide') {
+      const i = t.s.turn;
+      const a = plan(i, t) ?? (t.s.phase === 'shop' ? 'pass' : 'go');
+      expect(t.act(i, { type: a })).toBeNull();
+    } else t.auto();
   }
 }
 
-describe('パラメータ', () => {
-  it('アンティは5ハンドごとに倍', () => {
-    expect([1, 5, 6, 10, 11].map((h) => anteFor(h, DEFAULT_TUNING))).toEqual([2, 2, 4, 4, 8]);
-    expect(handsUntilIncrease(1, DEFAULT_TUNING)).toBe(5);
-    expect(handsUntilIncrease(5, DEFAULT_TUNING)).toBe(1);
+describe('カード', () => {
+  it('山札の枚数：ダンジョン20（4属性×1〜5）、冒険者32（5〜12×4）、装備22', () => {
+    expect(dungeonDeck().length).toBe(20);
+    expect(new Set(dungeonDeck()).size).toBe(20);
+    expect(adventurerDeck().length).toBe(32);
+    expect(Math.min(...adventurerDeck())).toBe(5);
+    expect(Math.max(...adventurerDeck())).toBe(12);
+    expect(equipDeck().length).toBe(22);
   });
+  it('装備の値段は 3, 5, 7…と上がる', () => {
+    expect([0, 1, 2, 3].map(equipPrice)).toEqual([3, 5, 7, 9]);
+  });
+  it('護符はその属性のいちばん強い魔物を1枚無効にする。同じ属性の護符2枚なら2体', () => {
+    const d = [dCard(2, 3), dCard(2, 5), dCard(0, 4), dCard(2, 1)];
+    expect(killedBy([charm(2)], d)).toEqual([1]);
+    expect(killedBy([charm(2), charm(2)], d)).toEqual([1, 0]);
+    expect(killedBy([charm(1)], d)).toEqual([]);
+    // 手札 6+5、武器+2、竜の護符：13 −（3+4+1）= 5
+    expect(margin([6, 5], [2, charm(2)], d)).toBe(5);
+  });
+});
+
+describe('パラメータ', () => {
   it('範囲外の値は丸める', () => {
-    expect(clampTuning({ players: 9, startingChips: -3 }).players).toBe(5);
-    expect(clampTuning({ startingChips: -3 }).startingChips).toBe(50);
+    expect(clampTuning({ players: 9 }).players).toBe(5);
+    expect(clampTuning({ startingChips: -3 }).startingChips).toBe(20);
   });
 });
 
@@ -68,188 +86,130 @@ describe('ヒント', () => {
       expect(parseHint(h.line)).toMatchObject({ kind: 'parity', even: h.even });
     }
   });
+  it('ヒントはボス2枚の数字についての本当のこと', () => {
+    for (let seed = 1; seed < 30; seed++) {
+      const t = Table.create(DEFAULT_TUNING, seats(3), seed);
+      const n = t.s.board.length;
+      const [a, b] = [t.s.board[n - 2] % 10, t.s.board[n - 1] % 10];
+      for (const p of t.s.patrons) expect(hintLikelihood(p.hint, a, b)).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('進行', () => {
+  it('規模4〜7、最初は最後の3枚が伏せ、買い物1のあとに1枚開く', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(3), 11);
+    const n = t.s.board.length;
+    expect(n).toBeGreaterThanOrEqual(4);
+    expect(n).toBeLessThanOrEqual(7);
+    expect(t.s.shown).toBe(n - 3);
+    expect(t.s.phase).toBe('shop');
+    for (let k = 0; k < 3; k++) t.act(t.s.turn, { type: 'pass' });
+    expect(t.s.shown).toBe(n - 2);
+    expect(t.s.phase).toBe('shop');
+    for (let k = 0; k < 3; k++) t.act(t.s.turn, { type: 'pass' });
+    expect(t.s.phase).toBe('decide');
+  });
+  it('装備を買っても同じ人の番が続き、値段が上がる。中身は本人にしか見えない', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(3), 12);
+    const i = t.s.turn;
+    const c0 = t.s.players[i].chips;
+    expect(t.act(i, { type: 'buy' })).toBeNull();
+    expect(t.s.turn).toBe(i);
+    expect(t.legal(i)!.price).toBe(5);
+    t.act(i, { type: 'buy' });
+    expect(t.s.players[i].chips).toBe(c0 - 3 - 5);
+    const other = (i + 1) % 3;
+    expect(viewFor(t, i).players[i].equip!.length).toBe(2);
+    expect(viewFor(t, other).players[i].equip).toBeNull();
+    expect(viewFor(t, other).players[i].equipCount).toBe(2);
+  });
+  it('撤退した人は入場料を払わず、装備の代金は戻らない', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(2), 13);
+    const i = t.s.turn;
+    t.act(i, { type: 'buy' });
+    const after = t.s.players[i].chips;
+    playToEnd(t, (j, tt) => (j === i && tt.s.phase === 'decide' ? 'retreat' : null));
+    expect(t.s.players[i].chips).toBe(after);
+    expect(t.s.result!.margins[i]).toBeNull();
+  });
 });
 
 describe('判定', () => {
-  it('場以上のうち手札の合計が最も高い人が勝つ', () => {
-    // F = 1+2+3+4+5+5 = 20
-    const t = rigged(3, [1, 2, 3, 4, 5, 5], [[6, 13], [10, 11], [6, 7]]);
+  // ダンジョン：獣3・竜5・魔2・竜4・不死1（合計15）
+  const board = [dCard(0, 3), dCard(2, 5), dCard(3, 2), dCard(2, 4), dCard(1, 1)];
+  it('手札＋武器 − ダンジョン がいちばん高い人が報酬を取る', () => {
+    const t = rigged(3, board, [[8, 9], [10, 6], [5, 5]]);
     playToEnd(t);
-    expect(t.s.result!.F).toBe(20);
-    expect(t.s.result!.pots[0].winners).toEqual([1]); // 21 が最も高い生き残り（19 は落ちる）
+    expect(t.s.result!.F).toBe(15);
+    expect(t.s.result!.margins).toEqual([2, 1, -5]);
+    expect(t.s.result!.winners).toEqual([0]);
     expect(t.s.players[2].fellAt).not.toBeNull();
   });
-  it('5枚目で落ちた人と6枚目で落ちた人を区別する', () => {
-    // 4枚まで 4、5枚目で 9、6枚目で 14
-    const t = rigged(3, [1, 1, 1, 1, 5, 5], [[6, 7], [6, 6], [6, 8]]);
-    // P1=12（5枚目 9 は越える、6枚目 14 で落ちる）、P0=13 も6枚目で落ちる、P2=14 は勝つ
-    t.s.board = [1, 1, 1, 1, 5, 5];
-    t.s.players[1].hand = [6, 6];
+  it('護符で魔物を無効にすれば、手札の低い人でも勝てる', () => {
+    const t = rigged(2, board, [[8, 9], [10, 6]]);
+    // P1 に竜の護符を持たせる：16 −（15−5）= 6 で P0 の 2 を上回る
+    t.s.players[1].equip = [charm(2)];
     playToEnd(t);
-    expect(t.s.players[0].fellAt).toBe(6);
-    expect(t.s.players[1].fellAt).toBe(6);
-    expect(t.s.players[2].fellAt).toBeNull();
-    const t2 = rigged(2, [5, 5, 5, 5, 5, 4], [[6, 7], [12, 13]]);
+    expect(t.s.result!.margins).toEqual([2, 6]);
+    expect(t.s.result!.winners).toEqual([1]);
+  });
+  it('同点は山分け、誰も踏破できなければ報酬は出ない', () => {
+    const t = rigged(2, board, [[8, 9], [9, 8]]);
+    const before = t.s.players.map((p) => p.chips);
+    playToEnd(t);
+    expect(t.s.result!.winners.length).toBe(2);
+    t.s.players.forEach((p, i) => expect(p.chips).toBe(before[i] - 2 + 12));
+    const t2 = rigged(2, board, [[5, 5], [6, 5]]);
     playToEnd(t2);
-    // 20 → 5枚目で 25 → 13 は 5枚目で落ちる
-    expect(t2.s.players[0].fellAt).toBe(5);
-  });
-  it('同点は山分け、誰も届かなければポットは消える', () => {
-    const t = rigged(2, [1, 2, 3, 4, 5, 5], [[10, 10], [9, 11]]);
-    playToEnd(t);
-    expect(t.s.players[0].chips).toBe(t.s.players[1].chips);
-    const t2 = rigged(2, [5, 5, 5, 5, 4, 4], [[6, 7], [6, 8]]);
-    const before = totalChips(t2);
-    playToEnd(t2);
-    expect(t2.s.result!.vanished).toBe(4);
-    expect(totalChips(t2)).toBe(before - 4);
-  });
-  it('全員が降りたら1人勝ち。場は判定しない', () => {
-    const t = rigged(3, [5, 5, 5, 5, 5, 5], [[6, 6], [6, 6], [6, 6]]);
-    t.act(t.s.turn, { type: 'fold' });
-    t.act(t.s.turn, { type: 'fold' });
-    expect(t.s.phase).toBe('end');
-    expect(t.s.result!.foldWin).not.toBeNull();
-    expect(t.s.shown).toBe(0);
-    const v = viewFor(t, 0);
-    expect(v.players.filter((p, i) => i !== 0 && p.hand).length).toBe(0);
-  });
-});
-
-describe('ベット', () => {
-  it('最小レイズはアンティ、大きいレイズのあとはその幅', () => {
-    const t = Table.create(DEFAULT_TUNING, seats(3), 11);
-    const a = t.s.turn;
-    expect(t.legal(a)!.raiseMin).toBe(2);
-    t.act(a, { type: 'raise', to: 10 });
-    const b = t.s.turn;
-    expect(t.legal(b)!.raiseMin).toBe(20);
-    expect(t.act(b, { type: 'raise', to: 15 })).not.toBeNull();
-  });
-  it('レイズで他の人の行動済みが外れる', () => {
-    const t = Table.create(DEFAULT_TUNING, seats(3), 12);
-    const first = t.s.turn;
-    t.act(first, { type: 'check' });
-    t.act(t.s.turn, { type: 'raise', to: 6 });
-    expect(t.s.turn).not.toBe(first === t.s.turn ? -1 : -2);
-    expect(t.s.players[first].acted).toBe(false);
-    expect(t.s.street).toBe(0);
-  });
-  it('3回のベットで 0→3→4 枚が開く', () => {
-    const t = Table.create(DEFAULT_TUNING, seats(2), 13);
-    const shownAt: number[] = [];
-    for (let g = 0; t.s.phase === 'bet' && g < 30; g++) {
-      if (!shownAt.includes(t.s.shown)) shownAt.push(t.s.shown);
-      t.act(t.s.turn, { type: 'check' });
-    }
-    expect(shownAt).toEqual([0, 3, 4]);
-    expect(t.s.phase).toBe('show');
-  });
-  it('サイドポット：少ない額でオールインした人は自分の段階までしか取れない', () => {
-    const t = rigged(3, [1, 1, 1, 1, 1, 1], [[13, 13], [12, 13], [6, 6]], [20, 100, 100]);
-    // P0=26 が最も高い。チップ 20 でオールイン
-    for (let g = 0; t.s.phase === 'bet' && g < 30; g++) {
-      const i = t.s.turn;
-      if (i === 0) t.act(i, { type: 'allin' });
-      else t.act(i, t.legal(i)!.call > 0 ? { type: 'call' } : t.s.street === 0 && t.s.players[i].paid < 60 ? { type: 'raise', to: Math.max(t.legal(i)!.raiseMin, 40) } : { type: 'check' });
-    }
-    playToEnd(t);
-    const r = t.s.result!;
-    expect(r.pots.length).toBeGreaterThanOrEqual(2);
-    expect(r.pots[0].winners).toEqual([0]);
-    expect(r.pots[0].amount).toBe(60);
-    expect(t.s.players[0].chips).toBe(60);
-    expect(r.pots[1].winners).toEqual([1]);
-  });
-  it('全員オールインならベットを飛ばして最後まで開く', () => {
-    const t = rigged(2, [1, 2, 3, 4, 5, 5], [[10, 11], [12, 12]], [30, 30]);
-    t.act(t.s.turn, { type: 'allin' });
-    t.act(t.s.turn, { type: 'call' });
-    expect(t.s.phase).toBe('runout');
-    t.auto();
-    t.auto();
-    t.auto();
-    expect(t.s.phase).toBe('show');
-  });
-  it('酒代は卓から消え、ポットに入らない', () => {
-    const t = Table.create(DEFAULT_TUNING, seats(3), 14);
-    const i = t.s.turn;
-    const pot = t.pot;
-    const before = totalChips(t);
-    expect(t.drink(i, 2)).toBeNull();
-    expect(t.pot).toBe(pot);
-    expect(totalChips(t)).toBe(before - 5);
-    expect(t.drink(i, 1)).not.toBeNull();
-    const v = viewFor(t, i);
-    expect(v.myHint!.line).toBe(t.s.patrons[2].hint.line);
-    expect(viewFor(t, (i + 1) % 3).myHint).toBeNull();
-    expect(viewFor(t, (i + 1) % 3).patrons[2].buyers).toEqual([i]);
-  });
-});
-
-describe('場', () => {
-  it('場は山札の上から6枚（道4枚＋ボス2枚）、見せるのは公開済みの分だけ', () => {
-    expect(dealBoard([1, 2, 3, 4, 5, 5, 1, 2])).toEqual([1, 2, 3, 4, 5, 5]);
-    const b = [1, 2, 3, 4, 5, 5];
-    expect(visibleBoard(b, 0)).toEqual([null, null, null, null, null, null]);
-    expect(visibleBoard(b, 3)).toEqual([1, 2, 3, null, null, null]);
-    expect(visibleBoard(b, 6)).toEqual(b);
-  });
-  it('場の分布は和が1で、実際の配り方と平均が合う', () => {
-    const d = boardTotalDist([null, null, null, null, null, null], null);
-    expect(sum(d)).toBeCloseTo(1, 9);
-    const mean = d.reduce((a, p, f) => a + p * f, 0);
-    expect(mean).toBeCloseTo(18, 9);
-    const r = createRng(3).next;
-    let s = 0;
-    const N = 40000;
-    for (let i = 0; i < N; i++) s += sum(dealBoard(shuffle(dungeonDeck(), r)));
-    expect(Math.abs(mean - s / N)).toBeLessThan(0.1);
+    expect(t2.s.result!.winners).toEqual([]);
   });
 });
 
 describe('確率', () => {
-  it('ヒントなしの場の分布は和が1、ヒントで絞られる', () => {
-    const d = boardTotalDist([null, null, null, null, null, null], null);
-    expect(sum(d)).toBeCloseTo(1, 9);
-    const d2 = boardTotalDist([1, 1, 1, 1, null, null], { kind: 'band', lo: 8, hi: 10, line: '' });
-    expect(d2[12] + d2[13] + d2[14]).toBeCloseTo(1, 9);
-    expect(bustRate(13, d2)).toBeGreaterThan(0);
+  it('伏せ札がなければ見込みは確定する', () => {
+    const board = [dCard(0, 3), dCard(2, 5), dCard(3, 2), dCard(2, 4)];
+    const r = createRng(1).next;
+    expect(estimate({ board, hand: [8, 6], equip: [], hint: null, rivals: [] }, r).clear).toBe(1);
+    expect(estimate({ board, hand: [6, 6], equip: [], hint: null, rivals: [] }, r).clear).toBe(0);
+  });
+  it('武器を足すほど踏破しやすい', () => {
+    const board = [dCard(0, 3), dCard(2, 5), null, null, null, null];
+    const r = createRng(2).next;
+    const a = estimate({ board, hand: [8, 7], equip: [], hint: null, rivals: [] }, r, 800).clear;
+    const b = estimate({ board, hand: [8, 7], equip: [3], hint: null, rivals: [] }, r, 800).clear;
+    expect(b).toBeGreaterThan(a + 0.1);
   });
 });
 
-function simulate(n: number, seed: number) {
+function simulate(n: number, seed: number): Table {
   const t = Table.create({ ...DEFAULT_TUNING, players: n }, seats(n), seed);
-  const r = createRng(seed ^ 0x9e3779b9).next;
-  const start = totalChips(t) + t.s.stats.drinks;
+  const r = createRng(seed).next;
   let steps = 0;
-  while (t.s.phase !== 'over' && steps++ < 20000) {
-    const s0 = t.s.seq;
-    if (t.s.phase === 'bet') {
+  while (t.s.phase !== 'over' && steps++ < 5000) {
+    if (t.s.phase === 'shop' || t.s.phase === 'decide') {
       const i = t.s.turn;
-      const v = viewFor(t, i);
-      const d = botDrink(v, i, r);
+      const d = botDrink(viewFor(t, i), i, r);
       if (d != null) t.drink(i, d);
-      const err = t.act(i, botAct(viewFor(t, i), i, r));
-      if (err) throw new Error(err);
+      expect(t.act(i, botAct(viewFor(t, i), i, r))).toBeNull();
     } else if (t.s.phase === 'end') t.nextHand();
     else t.auto();
-    const total = totalChips(t) + t.s.stats.drinks + t.s.stats.vanished;
-    expect(total).toBe(start);
-    expect(t.s.seq).not.toBe(s0);
     for (const p of t.s.players) expect(p.chips).toBeGreaterThanOrEqual(0);
-    // JSON にしても同じに復元できる
     if (steps % 97 === 0) t.s = JSON.parse(JSON.stringify(t.s)) as TableState;
   }
   return t;
 }
 
 describe('対戦全体', () => {
-  it.each([2, 3, 4, 5])('%i人で最後まで進み、チップは増えない', (n) => {
-    for (let seed = 1; seed <= 6; seed++) {
+  it.each([2, 3, 4, 5])('%i人で最後まで進む', (n) => {
+    for (let seed = 1; seed <= 3; seed++) {
       const t = simulate(n, seed * 101 + n);
       expect(t.s.phase).toBe('over');
       expect(t.s.winner != null || t.s.draw).toBe(true);
+      expect(t.s.handNo).toBeLessThanOrEqual(DEFAULT_TUNING.dungeons);
+      // コインは装備・入場料・酒代で減り、報酬でだけ増える
+      const total = sum(t.s.players.map((p) => p.chips));
+      expect(total).toBe(n * DEFAULT_TUNING.startingChips - t.s.stats.spent - t.s.stats.entry - t.s.stats.drinks + t.s.stats.rewards);
     }
-  });
+  }, 60000);
 });

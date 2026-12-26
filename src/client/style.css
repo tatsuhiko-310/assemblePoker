@@ -569,3 +569,20 @@ blockquote.hint .who { display: block; font-family: var(--body); font-size: 11px
 /* ドットの粗さの切り替え */
 .pixel-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
 .pixel-pick > span { color: var(--dim); font-size: 12px; margin-right: 4px; }
+/* ---------- 踏破：属性・装備・余力 ---------- */
+.card.dungeon { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.card.dungeon .attr { font-family: var(--display); font-weight: 800; font-size: 12px; line-height: 1; margin-top: 2px; }
+.card.dungeon.killed { opacity: 0.45; }
+.card.dungeon.killed::after { content: ''; position: absolute; left: 10%; right: 10%; top: 50%; border-top: 2px solid #e6d3a0; transform: rotate(-35deg); }
+.equips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.eq { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 18px; padding: 0 4px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 1; border: 1px solid #a88a52; background: rgba(40, 26, 14, 0.85); color: #f2dca8; }
+.eq.charm { font-family: var(--display); background: rgba(20, 16, 24, 0.85); }
+.eq.back { color: rgba(242, 220, 168, 0.5); border-style: dashed; }
+.mymargin { font-size: 12.5px; letter-spacing: 0.04em; color: #cfe8c0; text-align: center; margin-top: 2px; }
+.mymargin b { font-size: 16px; margin-left: 4px; }
+.mymargin.bad { color: #ff9b8c; }
+.mymargin .dim { margin-left: 4px; font-size: 11px; }
+.actions .center { text-align: center; margin-bottom: 4px; }
+.me3d .equips { margin-top: 0; }
+.board3d .pot .mymargin { margin: 0 0 0 10px; }
+.pots li { grid-template-columns: 1fr 50px 70px; }

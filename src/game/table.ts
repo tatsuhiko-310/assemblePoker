@@ -1,35 +1,58 @@
-// 卓の進行エンジン。状態はすべて JSON にできる値で持ち、サーバー（Durable Object）とソロで共用する。
-// 時間の経過（ショーダウンの間、持ち時間切れ）はホスト側が auto() / timeout() を呼んで進める。
-import { BOSS_SIZE, HAND_SIZE, SHOWN_BY_STREET, adventurerDeck, dealBoard, dungeonDeck, sum } from '../rules/cards';
+// 卓の進行エンジン「踏破」。状態はすべて JSON にできる値で持ち、サーバー（Durable Object）とソロで共用する。
+// 時間の経過（踏破の間、持ち時間切れ）はホスト側が auto() / timeout() を呼んで進める。
+//
+// 1ダンジョンの流れ：
+//   規模（4〜7枚）と報酬が決まり、最後の3枚以外が表で並ぶ → 手札2枚 →
+//   買い物1（ボタンの左から順に、装備を何枚でも買える）→ 1枚公開 → 買い物2 →
+//   挑むか撤退か（挑むなら入場料）→ 踏破（伏せ札を1枚ずつめくる）→
+//   手札＋武器 −（護符で無効にした後のダンジョン）が 0 以上の人のうち、いちばん高い人が報酬を取る。
+import {
+  BOSS_SIZE,
+  DUNGEON_SIZES,
+  HAND_SIZE,
+  HIDDEN_AT_START,
+  REWARD,
+  adventurerDeck,
+  dVal,
+  dungeonDeck,
+  equipDeck,
+  equipLabel,
+  equipPrice,
+  killedBy,
+  margin,
+  sum,
+  visibleBoard,
+} from '../rules/cards';
 import { HINT_KINDS, PATRON_NAMES, makeHint, type Hint } from '../rules/hints';
-import { anteFor, handsUntilIncrease, type Tuning } from '../rules/params';
+import type { Tuning } from '../rules/params';
 import { createRng, shuffle } from '../rules/random';
 
-
-export type Action = { type: 'fold' } | { type: 'check' } | { type: 'call' } | { type: 'raise'; to: number } | { type: 'allin' };
+export type Action = { type: 'buy' } | { type: 'pass' } | { type: 'go' } | { type: 'retreat' };
 
 /**
- * bet：ベットラウンド中 / runout：全員オールインで場を自動でめくる途中 /
- * show：ショーダウン（showStep 0=手札公開、以降は伏せた札を1枚ずつ。最後の1枚で決着） / end：ハンド結果表示中 / over：対戦終了
+ * shop：買い物（street 0＝1回目、1＝2回目） / decide：挑むか撤退か /
+ * show：踏破（showStep 0＝手札公開、以降は伏せ札を1枚ずつ） / end：結果表示中 / over：対戦終了
  */
-export type Phase = 'bet' | 'runout' | 'show' | 'end' | 'over';
+export type Phase = 'shop' | 'decide' | 'show' | 'end' | 'over';
 
 export interface PlayerState {
   name: string;
   cpu: boolean;
   chips: number;
   hand: number[];
-  /** このラウンドに出した額 */
-  bet: number;
-  /** このハンドに出した総額（アンティ込み）。サイドポットの基準 */
-  paid: number;
+  /** このダンジョンで買った装備 */
+  equip: number[];
+  /** このダンジョンで使ったコイン（装備＋入場料） */
+  spent: number;
+  /** 撤退した */
   folded: boolean;
-  allIn: boolean;
+  /** 挑んだ（入場料を払った） */
+  challenged: boolean;
   out: boolean;
   acted: boolean;
   /** 酒を奢った客の番号 */
   drank: number | null;
-  /** ショーダウンで場に届かなくなったタイミング（場の何枚目をめくったときか） */
+  /** 踏破中に届かなくなったタイミング（ダンジョンの何枚目をめくったときか） */
   fellAt: number | null;
 }
 
@@ -38,24 +61,17 @@ export interface PatronState {
   hint: Hint;
 }
 
-export interface PotResult {
-  amount: number;
-  eligible: number[];
-  winners: number[];
-  vanished: boolean;
-}
-
 export interface HandResult {
-  /** 全員が降りて1人だけ残った場合の勝者（場の判定なし・残りの札は伏せたまま） */
-  foldWin: number | null;
-  /** 場の合計（foldWin のときは null） */
-  F: number | null;
-  pots: PotResult[];
-  /** このハンドでの各自の収支（酒代込み） */
+  /** ダンジョンの素の合計 */
+  F: number;
+  reward: number;
+  /** 挑んだ人の踏破の値（手札＋武器 − 無効化後のダンジョン）。挑まなかった人は null */
+  margins: (number | null)[];
+  /** 各自が護符で無効にした魔物の位置 */
+  killed: number[][];
+  winners: number[];
+  /** このダンジョンでの各自の収支（装備・入場料・酒代・報酬込み） */
   delta: number[];
-  vanished: number;
-  /** 降りずに残った人の H−F（foldWin のときは空） */
-  diff: (number | null)[];
   eliminated: number[];
 }
 
@@ -65,41 +81,38 @@ export interface LogEntry {
 }
 
 export interface TableState {
-  v: 1;
+  v: 2;
   tuning: Tuning;
   rng: number;
   players: PlayerState[];
+  /** 何ダンジョン目か */
   handNo: number;
   button: number;
-  ante: number;
   board: number[];
   shown: number;
+  reward: number;
   street: number;
-  currentBet: number;
-  /** 最小レイズ幅（アンティ、またはそれより大きいレイズがあればその幅） */
-  minRaise: number;
   turn: number;
   phase: Phase;
   showStep: number;
   patrons: PatronState[];
+  equipDeck: number[];
   result: HandResult | null;
-  /** ハンド開始時のチップ（収支計算用） */
   startChips: number[];
   log: LogEntry[];
-  stats: { vanished: number; drinks: number };
+  stats: { spent: number; entry: number; drinks: number; rewards: number; unclaimed: number };
   winner: number | null;
   draw: boolean;
-  /** 状態が変わるたびに増える。ホストのタイマー管理に使う */
   seq: number;
 }
 
 export interface Legal {
-  fold: boolean;
-  check: boolean;
-  call: number;
-  raiseMin: number;
-  raiseMax: number;
-  canRaise: boolean;
+  phase: 'shop' | 'decide';
+  /** 次の装備の値段 */
+  price: number;
+  canBuy: boolean;
+  entry: number;
+  canGo: boolean;
 }
 
 const LOG_MAX = 80;
@@ -109,7 +122,7 @@ export class Table {
 
   static create(tuning: Tuning, seats: { name: string; cpu: boolean }[], seed: number): Table {
     const s: TableState = {
-      v: 1,
+      v: 2,
       tuning,
       rng: seed >>> 0,
       players: seats.map((x) => ({
@@ -117,10 +130,10 @@ export class Table {
         cpu: x.cpu,
         chips: tuning.startingChips,
         hand: [],
-        bet: 0,
-        paid: 0,
+        equip: [],
+        spent: 0,
         folded: false,
-        allIn: false,
+        challenged: false,
         out: false,
         acted: false,
         drank: null,
@@ -128,26 +141,25 @@ export class Table {
       })),
       handNo: 0,
       button: -1,
-      ante: 0,
       board: [],
       shown: 0,
+      reward: 0,
       street: 0,
-      currentBet: 0,
-      minRaise: 0,
       turn: -1,
       phase: 'end',
       showStep: 0,
       patrons: [],
+      equipDeck: [],
       result: null,
       startChips: [],
       log: [],
-      stats: { vanished: 0, drinks: 0 },
+      stats: { spent: 0, entry: 0, drinks: 0, rewards: 0, unclaimed: 0 },
       winner: null,
       draw: false,
       seq: 0,
     };
     const t = new Table(s);
-    t.log('対戦開始。ゴールドが尽きた人から抜けていく。', 'hl');
+    t.log(`対戦開始。${tuning.dungeons} のダンジョンを巡り、最後にコインがいちばん多い人の勝ち。`, 'hl');
     t.startHand();
     return t;
   }
@@ -156,34 +168,26 @@ export class Table {
   get n() {
     return this.s.players.length;
   }
-  get pot() {
-    return sum(this.s.players.map((p) => p.paid));
-  }
   get drinkPrice() {
-    // 酒代は固定（アンティが上がっても変わらない）。古い部屋の状態では既定値
-    return this.s.tuning.drinkPrice ?? 5;
+    return this.s.tuning.drinkPrice;
   }
-  get handsToIncrease() {
-    return handsUntilIncrease(this.s.handNo, this.s.tuning);
+  get entryFee() {
+    return this.s.tuning.entryFee;
   }
-  get nextAnte() {
-    return anteFor(this.s.handNo + this.handsToIncrease, this.s.tuning);
-  }
+  /** 公開済みの魔物の数字の合計 */
   boardSum(count = this.s.shown) {
-    return sum(this.s.board.slice(0, count));
+    return sum(this.s.board.slice(0, count).map(dVal));
+  }
+  visible() {
+    return visibleBoard(this.s.board, this.s.shown);
   }
   inHand(i: number) {
     const p = this.s.players[i];
     return !p.out && !p.folded;
   }
-  canAct(i: number) {
-    const p = this.s.players[i];
-    return !p.out && !p.folded && !p.allIn;
-  }
   alive() {
     return this.s.players.map((_, i) => i).filter((i) => !this.s.players[i].out);
   }
-  /** from の次から時計回りに pred を満たす席。なければ −1 */
   next(from: number, pred: (i: number) => boolean): number {
     for (let k = 1; k <= this.n; k++) {
       const i = (((from + k) % this.n) + this.n) % this.n;
@@ -191,7 +195,6 @@ export class Table {
     }
     return -1;
   }
-  /** ボタンの左から時計回りに並べた席順 */
   orderFromButton(): number[] {
     const out: number[] = [];
     for (let k = 1; k <= this.n; k++) out.push((this.s.button + k) % this.n);
@@ -202,82 +205,64 @@ export class Table {
     this.s.log.push(k ? { t, k } : { t });
     if (this.s.log.length > LOG_MAX) this.s.log.splice(0, this.s.log.length - LOG_MAX);
   }
-  private rand() {
-    const r = createRng(this.s.rng);
-    const v = r.next();
-    this.s.rng = r.state;
-    return v;
-  }
   private touch() {
     this.s.seq++;
   }
 
-  // ---------- ハンドの開始 ----------
+  // ---------- ダンジョンの開始 ----------
   startHand() {
     const s = this.s;
     s.handNo++;
-    s.ante = anteFor(s.handNo, s.tuning);
     s.button = this.next(s.button, (i) => !s.players[i].out);
-    // 両山札とも毎ハンド全回収してシャッフル
     const rng = createRng(s.rng);
-    const dungeon = shuffle(dungeonDeck(), rng.next);
+    const size = DUNGEON_SIZES[Math.floor(rng.next() * DUNGEON_SIZES.length)];
+    s.board = shuffle(dungeonDeck(), rng.next).slice(0, size);
+    s.reward = REWARD[size];
     const adventurers = shuffle(adventurerDeck(), rng.next);
-    // 場（道4枚＋ボス2枚）はハンド開始時に確定
-    s.board = dealBoard(dungeon);
-    const bossAt = s.board.length - BOSS_SIZE;
+    s.equipDeck = shuffle(equipDeck(), rng.next);
     const kinds = shuffle([...HINT_KINDS], rng.next);
-    // ヒントはボス2枚についてだけ
-    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], s.board[bossAt], s.board[bossAt + 1], rng.next) }));
+    // ヒントは最後まで伏せるボス2枚の数字についてだけ
+    const b1 = dVal(s.board[size - 2]);
+    const b2 = dVal(s.board[size - 1]);
+    s.patrons = PATRON_NAMES.map((name, i) => ({ name, hint: makeHint(kinds[i], b1, b2, rng.next) }));
     s.rng = rng.state;
-    s.shown = 0;
+    s.shown = size - HIDDEN_AT_START;
     s.street = 0;
     s.showStep = 0;
     s.result = null;
     s.startChips = s.players.map((p) => p.chips);
     let deal = 0;
     for (const p of s.players) {
-      Object.assign(p, { hand: [], bet: 0, paid: 0, folded: false, allIn: false, acted: false, drank: null, fellAt: null });
+      Object.assign(p, { hand: [], equip: [], spent: 0, folded: false, challenged: false, acted: false, drank: null, fellAt: null });
       if (p.out) continue;
       p.hand = adventurers.slice(deal, deal + HAND_SIZE);
       deal += HAND_SIZE;
-      const a = Math.min(s.ante, p.chips);
-      p.chips -= a;
-      p.paid += a;
-      if (p.chips === 0) p.allIn = true;
     }
-    this.log(`ハンド ${s.handNo}：アンティ ${s.ante} を全員から集めた。`, 'hl');
-    this.beginStreet();
+    this.log(`ダンジョン ${s.handNo}/${s.tuning.dungeons}：${size}体の魔物、報酬 ${s.reward}。`, 'hl');
+    this.beginStreet('shop');
   }
 
-  private beginStreet() {
+  private beginStreet(phase: 'shop' | 'decide') {
     const s = this.s;
-    for (const p of s.players) {
-      p.bet = 0;
-      p.acted = false;
-    }
-    s.currentBet = 0;
-    s.minRaise = s.ante;
-    const actors = s.players.map((_, i) => i).filter((i) => this.canAct(i));
-    if (actors.length <= 1) {
-      // 全員（あるいは1人を除いて全員）がオールイン：ベットを飛ばして場をめくる
-      s.phase = 'runout';
-      s.turn = -1;
-    } else {
-      s.phase = 'bet';
-      s.turn = this.next(s.button, (i) => this.canAct(i));
-    }
+    for (const p of s.players) p.acted = false;
+    s.phase = phase;
+    s.turn = this.next(s.button, (i) => this.inHand(i));
     this.touch();
   }
 
-  // ---------- ベット ----------
+  // ---------- 手番 ----------
   legal(i: number): Legal | null {
     const s = this.s;
-    if (s.phase !== 'bet' || s.turn !== i) return null;
+    if ((s.phase !== 'shop' && s.phase !== 'decide') || s.turn !== i) return null;
     const p = s.players[i];
-    const call = Math.min(s.currentBet - p.bet, p.chips);
-    const raiseMax = p.bet + p.chips;
-    const raiseMin = Math.min(s.currentBet + s.minRaise, raiseMax);
-    return { fold: true, check: call === 0, call, raiseMin, raiseMax, canRaise: p.chips > call };
+    const price = equipPrice(p.equip.length);
+    return {
+      phase: s.phase,
+      price,
+      canBuy: s.phase === 'shop' && p.chips >= price && s.equipDeck.length > 0,
+      entry: this.entryFee,
+      canGo: s.phase === 'decide' && p.chips >= this.entryFee,
+    };
   }
 
   act(i: number, a: Action): string | null {
@@ -285,102 +270,83 @@ export class Table {
     const L = this.legal(i);
     if (!L) return 'あなたの番ではありません';
     const p = s.players[i];
-    const put = (amount: number) => {
-      p.chips -= amount;
-      p.bet += amount;
-      p.paid += amount;
-      if (p.chips === 0) p.allIn = true;
-    };
     switch (a.type) {
-      case 'fold':
-        p.folded = true;
-        this.log(`${p.name}：降りた`);
-        break;
-      case 'check':
-        if (!L.check) return 'チェックできません';
-        this.log(`${p.name}：チェック`);
-        break;
-      case 'call':
-        if (L.call === 0) {
-          this.log(`${p.name}：チェック`);
-          break;
-        }
-        put(L.call);
-        this.log(`${p.name}：${p.allIn ? 'オールイン' : 'コール'} ${L.call}`);
-        break;
-      case 'raise':
-      case 'allin': {
-        if (!L.canRaise) return 'レイズできません';
-        const to = a.type === 'allin' ? L.raiseMax : Math.floor(a.to);
-        if (!(to >= L.raiseMin && to <= L.raiseMax)) return `レイズは ${L.raiseMin}〜${L.raiseMax} の範囲です`;
-        const inc = to - s.currentBet;
-        put(to - p.bet);
-        if (inc > 0) {
-          if (inc >= s.minRaise) s.minRaise = inc;
-          s.currentBet = to;
-          // レイズが入ったら、行動できる他の人はもう一度行動する
-          for (let j = 0; j < this.n; j++) if (j !== i && this.canAct(j)) s.players[j].acted = false;
-        }
-        this.log(`${p.name}：${p.allIn ? 'オールイン' : s.currentBet === to && inc > 0 ? 'レイズ' : 'コール'} ${to}`, 'hl');
-        break;
+      case 'buy': {
+        if (L.phase !== 'shop') return '今は買えません';
+        if (!L.canBuy) return s.equipDeck.length ? 'コインが足りません' : '装備が売り切れました';
+        p.chips -= L.price;
+        p.spent += L.price;
+        s.stats.spent += L.price;
+        p.equip.push(s.equipDeck.pop()!);
+        this.log(`${p.name}：装備を買った（${p.equip.length}枚目、−${L.price}）`);
+        // 買ったあとも同じ人の番が続く
+        this.touch();
+        return null;
       }
+      case 'pass':
+        if (L.phase !== 'shop') return '今は買い物の番ではありません';
+        this.log(`${p.name}：${p.equip.length ? `装備 ${p.equip.length} 枚で準備を終えた` : '何も買わなかった'}`);
+        break;
+      case 'go':
+        if (L.phase !== 'decide') return 'まだ挑めません';
+        if (!L.canGo) return '入場料が足りません';
+        p.chips -= L.entry;
+        p.spent += L.entry;
+        s.stats.entry += L.entry;
+        p.challenged = true;
+        this.log(`${p.name}：挑む${L.entry ? `（入場料 −${L.entry}）` : ''}`, 'hl');
+        break;
+      case 'retreat':
+        if (L.phase !== 'decide') return 'まだ撤退は選べません';
+        p.folded = true;
+        this.log(`${p.name}：撤退した${p.equip.length ? '（装備は無駄になった）' : ''}`);
+        break;
     }
     p.acted = true;
     this.afterAction(i);
     return null;
   }
 
-  /** 持ち時間切れ：チェックできればチェック、できなければ降りる */
+  /** 持ち時間切れ：買い物なら終える、挑むかどうかなら撤退 */
   timeout(): boolean {
     const i = this.s.turn;
     const L = this.legal(i);
     if (!L) return false;
     this.log(`${this.s.players[i].name}：時間切れ`, 'bad');
-    this.act(i, L.check ? { type: 'check' } : { type: 'fold' });
+    this.act(i, L.phase === 'shop' ? { type: 'pass' } : { type: 'retreat' });
     return true;
   }
 
   private afterAction(i: number) {
     const s = this.s;
-    const live = s.players.map((_, j) => j).filter((j) => this.inHand(j));
-    if (live.length === 1) {
-      this.foldWin(live[0]);
-      return;
-    }
-    const pending = (j: number) => this.canAct(j) && (!s.players[j].acted || s.players[j].bet < s.currentBet);
-    const nx = this.next(i, pending);
-    if (nx < 0) this.endStreet();
-    else {
+    const nx = this.next(i, (j) => this.inHand(j) && !s.players[j].acted);
+    if (nx >= 0) {
       s.turn = nx;
       this.touch();
-    }
-  }
-
-  private endStreet() {
-    const s = this.s;
-    if (s.street >= 2) {
-      this.startShowdown();
       return;
     }
-    s.street++;
-    const before = s.shown;
-    s.shown = SHOWN_BY_STREET[s.street];
-    const cards = s.board.slice(before, s.shown);
-    this.log(`場に ${cards.join('・')} が開いた。場の合計 ${this.boardSum()}。`);
-    this.beginStreet();
+    if (s.phase === 'shop' && s.street === 0) {
+      s.street = 1;
+      s.shown++;
+      this.log(`${s.shown}体目の魔物が姿を見せた：${s.board[s.shown - 1] % 10}。`);
+      this.beginStreet('shop');
+    } else if (s.phase === 'shop') {
+      s.street = 2;
+      this.beginStreet('decide');
+    } else this.startShowdown();
   }
 
   // ---------- 酒場 ----------
   drink(i: number, patron: number): string | null {
     const s = this.s;
     const p = s.players[i];
-    if (s.phase !== 'bet') return '今は酒を頼めません';
-    if (p.out || p.folded || p.allIn) return '今は酒を頼めません';
-    if (p.drank !== null) return '酒はハンド中に一杯までです';
+    if (s.phase !== 'shop' && s.phase !== 'decide') return '今は酒を頼めません';
+    if (p.out || p.folded) return '今は酒を頼めません';
+    if (p.drank !== null) return '酒はダンジョンごとに一杯までです';
     if (!(patron >= 0 && patron < s.patrons.length)) return 'その客はいません';
     const price = this.drinkPrice;
-    if (p.chips <= price) return 'ゴールドが足りません';
-    p.chips -= price; // ポットには入らず卓から消える
+    if (p.chips < price) return 'コインが足りません';
+    p.chips -= price;
     p.drank = patron;
     s.stats.drinks += price;
     this.log(`${p.name}が${s.patrons[patron].name}に一杯奢った（−${price}）`);
@@ -388,161 +354,73 @@ export class Table {
     return null;
   }
 
-  // ---------- 時間経過で進む場面 ----------
-  /** runout / show の次の段階へ。進めたら true */
-  auto(): boolean {
-    const s = this.s;
-    if (s.phase === 'runout') {
-      this.endStreet();
-      return true;
-    }
-    if (s.phase === 'show') {
-      // 最後の1枚の手前までは、1枚ずつめくって落ちた人を記録する
-      if (s.shown < s.board.length - 1) {
-        s.showStep++;
-        s.shown++;
-        const c = s.board[s.shown - 1];
-        const F = this.boardSum();
-        this.log(`${s.shown}枚目は ${c}${s.shown > s.board.length - BOSS_SIZE ? '（ボス）' : ''}。場の合計 ${F}。`, 'hl');
-        for (let i = 0; i < this.n; i++) {
-          const p = s.players[i];
-          if (this.inHand(i) && p.fellAt === null && sum(p.hand) < F) {
-            p.fellAt = s.shown;
-            this.log(`　${p.name}は${s.shown}枚目で場に届かなくなった。`, 'bad');
-          }
-        }
-        this.touch();
-        return true;
-      }
-      this.resolveShowdown();
-      return true;
-    }
-    return false;
-  }
-
-  /** ハンド結果から次のハンドへ。対戦が終わっていれば over にする */
-  nextHand(): boolean {
-    const s = this.s;
-    if (s.phase !== 'end') return false;
-    const alive = this.alive();
-    if (alive.length <= 1) {
-      s.phase = 'over';
-      s.turn = -1;
-      if (alive.length === 1) {
-        s.winner = alive[0];
-        this.log(`${s.players[alive[0]].name}の勝ち。`, 'good');
-      } else {
-        s.draw = true;
-        this.log('全員のゴールドが同時に尽きた。引き分け。', 'bad');
-      }
-      this.touch();
-      return true;
-    }
-    this.startHand();
-    return true;
-  }
-
-  // ---------- 決着 ----------
-  private foldWin(w: number) {
-    const s = this.s;
-    const pot = this.pot;
-    s.players[w].chips += pot;
-    this.log(`${s.players[w].name}が ${pot} を獲得。残りの札はめくらない。`, 'good');
-    this.finish({ foldWin: w, F: null, pots: [{ amount: pot, eligible: [w], winners: [w], vanished: false }], vanished: 0, diff: [] });
-  }
-
+  // ---------- 踏破 ----------
   private startShowdown() {
     const s = this.s;
-    this.returnUncalled();
     s.phase = 'show';
     s.showStep = 0;
     s.turn = -1;
-    s.shown = 4;
-    this.log('ショーダウン：手札を公開。', 'hl');
-    for (let i = 0; i < this.n; i++) {
-      const p = s.players[i];
-      if (this.inHand(i)) this.log(`　${p.name}：${p.hand.join(' + ')} = ${sum(p.hand)}`);
+    const goers = s.players.filter((p, i) => this.inHand(i) && p.challenged);
+    if (goers.length === 0) this.log('誰も挑まなかった。魔物たちの正体だけ確かめる。', 'hl');
+    else {
+      this.log('踏破：手札と装備を公開。', 'hl');
+      for (const p of goers) this.log(`　${p.name}：${p.hand.join(' + ')}${p.equip.length ? ` ／ ${p.equip.map(equipLabel).join('・')}` : ''}`);
     }
+    this.checkFallen();
     this.touch();
   }
 
-  /** 誰にもコールされなかった上乗せ分は本人に戻す */
-  private returnUncalled() {
+  /** 見えている魔物だけで値が 0 未満になった人を記録する */
+  private checkFallen() {
     const s = this.s;
-    const paid = s.players.map((p) => p.paid);
-    const top = Math.max(...paid);
-    const tops = paid.map((v, i) => (v === top ? i : -1)).filter((i) => i >= 0);
-    if (tops.length !== 1) return;
-    const i = tops[0];
-    const second = Math.max(0, ...paid.filter((_, j) => j !== i));
-    const back = top - second;
-    if (back > 0 && this.inHand(i)) {
-      s.players[i].paid -= back;
-      s.players[i].chips += back;
-      this.log(`　${s.players[i].name}にコールされなかった ${back} を戻した。`);
-    }
-  }
-
-  private resolveShowdown() {
-    const s = this.s;
-    s.showStep++;
-    s.shown = s.board.length;
-    const F = this.boardSum();
-    this.log(`最後の${s.shown}枚目は ${s.board[s.shown - 1]}（ボス）。場の合計は ${F} に確定。`, 'hl');
+    const vis = this.visible();
     for (let i = 0; i < this.n; i++) {
       const p = s.players[i];
-      if (this.inHand(i) && p.fellAt === null && sum(p.hand) < F) {
+      if (!this.inHand(i) || !p.challenged || p.fellAt !== null) continue;
+      if (margin(p.hand, p.equip, vis) < 0) {
         p.fellAt = s.shown;
-        this.log(`　${p.name}は最後の1枚で落ちた。`, 'bad');
+        this.log(`　${p.name}は${s.shown}体目で力尽きた。`, 'bad');
       }
     }
-    const pots = this.buildPots();
-    const order = this.orderFromButton();
-    let vanished = 0;
-    for (const pot of pots) {
-      const survivors = pot.eligible.filter((i) => sum(s.players[i].hand) >= F);
-      if (survivors.length === 0) {
-        pot.vanished = true;
-        vanished += pot.amount;
-        continue;
-      }
-      // 生き残りのうち手札の合計 H が最大の人が勝つ
-      const best = Math.max(...survivors.map((i) => sum(s.players[i].hand)));
-      const winners = order.filter((i) => survivors.includes(i) && sum(s.players[i].hand) === best);
-      const share = Math.floor(pot.amount / winners.length);
-      for (const w of winners) s.players[w].chips += share;
-      // 端数は最初の勝者へ
-      s.players[winners[0]].chips += pot.amount - share * winners.length;
-      pot.winners = winners;
-      this.log(`　→ ${winners.map((w) => s.players[w].name).join('・')}が ${pot.amount} を獲得（手札の合計 ${best}）`, 'good');
-    }
-    if (vanished > 0) this.log(`　→ 誰も場に届かず ${vanished} が消えた。`, 'bad');
-    s.stats.vanished += vanished;
-    const diff = s.players.map((p, i) => (this.inHand(i) ? sum(p.hand) - F : null));
-    this.finish({ foldWin: null, F, pots, vanished, diff });
   }
 
-  /** 支払額の段階ごとにポットを分ける。資格＝その段階まで払っていて降りていない人 */
-  buildPots(): PotResult[] {
+  /** show の次の段階へ。進めたら true */
+  auto(): boolean {
     const s = this.s;
-    const paid = s.players.map((p) => p.paid);
-    const levels = [...new Set(paid.filter((v) => v > 0))].sort((a, b) => a - b);
-    const pots: PotResult[] = [];
-    let prev = 0;
-    for (const lv of levels) {
-      let amount = 0;
-      const eligible: number[] = [];
-      paid.forEach((v, i) => {
-        amount += Math.min(v, lv) - Math.min(v, prev);
-        if (v >= lv && this.inHand(i)) eligible.push(i);
-      });
-      prev = lv;
-      if (amount === 0) continue;
-      // 資格者のいない段階（降りた人だけが払った分）は直前のポットに足す
-      if (eligible.length === 0 && pots.length) pots[pots.length - 1].amount += amount;
-      else pots.push({ amount, eligible, winners: [], vanished: false });
+    if (s.phase !== 'show') return false;
+    if (s.shown < s.board.length) {
+      s.showStep++;
+      s.shown++;
+      const c = s.board[s.shown - 1];
+      this.log(`${s.shown}体目は ${dVal(c)}${s.shown > s.board.length - BOSS_SIZE ? '（ボス）' : ''}。`, 'hl');
+      this.checkFallen();
+      this.touch();
+      return true;
     }
-    return pots;
+    this.resolve();
+    return true;
+  }
+
+  private resolve() {
+    const s = this.s;
+    const F = this.boardSum(s.board.length);
+    const margins = s.players.map((p, i) => (this.inHand(i) && p.challenged ? margin(p.hand, p.equip, s.board) : null));
+    const killed = s.players.map((p, i) => (this.inHand(i) && p.challenged ? killedBy(p.equip, s.board) : []));
+    const cleared = margins.map((m, i) => (m != null && m >= 0 ? i : -1)).filter((i) => i >= 0);
+    let winners: number[] = [];
+    if (cleared.length === 0) {
+      s.stats.unclaimed += s.reward;
+      this.log(margins.some((m) => m != null) ? '誰も踏破できなかった。報酬は持ち帰られない。' : '報酬は誰の手にも渡らなかった。', 'bad');
+    } else {
+      const best = Math.max(...cleared.map((i) => margins[i]!));
+      winners = this.orderFromButton().filter((i) => margins[i] === best);
+      const share = Math.floor(s.reward / winners.length);
+      for (const w of winners) s.players[w].chips += share;
+      s.players[winners[0]].chips += s.reward - share * winners.length;
+      s.stats.rewards += s.reward;
+      this.log(`　→ ${winners.map((w) => s.players[w].name).join('・')}が踏破し、報酬 ${s.reward} を獲得（余力 ${best}）`, 'good');
+    }
+    this.finish({ F, reward: s.reward, margins, killed, winners });
   }
 
   private finish(r: Omit<HandResult, 'delta' | 'eliminated'>) {
@@ -550,20 +428,40 @@ export class Table {
     const eliminated: number[] = [];
     for (let i = 0; i < this.n; i++) {
       const p = s.players[i];
-      if (!p.out && p.chips <= 0) {
+      // 入場料も払えなくなったら脱落
+      if (!p.out && (p.chips <= 0 || p.chips < this.entryFee)) {
         p.out = true;
         eliminated.push(i);
-        this.log(`${p.name}は脱落。`, 'bad');
+        this.log(`${p.name}はコインが尽きて脱落。`, 'bad');
       }
-    }
-    // ポットは配り終えた（または消えた）
-    for (const p of s.players) {
-      p.paid = 0;
-      p.bet = 0;
     }
     s.result = { ...r, delta: s.players.map((p, i) => p.chips - s.startChips[i]), eliminated };
     s.phase = 'end';
     s.turn = -1;
     this.touch();
+  }
+
+  /** 結果から次のダンジョンへ。対戦が終わっていれば over にする */
+  nextHand(): boolean {
+    const s = this.s;
+    if (s.phase !== 'end') return false;
+    const alive = this.alive();
+    if (alive.length <= 1 || s.handNo >= s.tuning.dungeons) {
+      s.phase = 'over';
+      s.turn = -1;
+      const top = Math.max(...s.players.map((p) => p.chips));
+      const tops = s.players.map((p, i) => (p.chips === top ? i : -1)).filter((i) => i >= 0);
+      if (tops.length === 1) {
+        s.winner = tops[0];
+        this.log(`${s.players[tops[0]].name}の勝ち（${top} コイン）。`, 'good');
+      } else {
+        s.draw = true;
+        this.log(`${tops.map((i) => s.players[i].name).join('・')}が ${top} コインで並んだ。引き分け。`, 'hl');
+      }
+      this.touch();
+      return true;
+    }
+    this.startHand();
+    return true;
   }
 }

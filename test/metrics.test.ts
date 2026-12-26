@@ -1,56 +1,75 @@
 import { expect, it } from 'vitest';
-// 仕様書の参考値との照合（数値はシミュレーションなので幅を持たせる）
+// CPU 同士の対戦で、ゲームとして成り立っているかを確かめる（数値はシミュレーションなので幅を持たせる）
 import { Table } from '../src/game/table';
 import { viewFor } from '../src/game/view';
-import { botAct, botDrink } from '../src/game/bot';
+import { botAct } from '../src/game/bot';
 import { DEFAULT_TUNING } from '../src/rules/params';
-import { createRng, shuffle } from '../src/rules/random';
-import { adventurerDeck, dealBoard, dungeonDeck, sum, visibleBoard } from '../src/rules/cards';
-import { boardTotalDist, bustRate } from '../src/game/odds';
-import { makeHint, type HintKind } from '../src/rules/hints';
+import { createRng } from '../src/rules/random';
+import { adventurerDeck, dVal, dungeonDeck, sum } from '../src/rules/cards';
+import { shuffle } from '../src/rules/random';
+import type { Action } from '../src/game/table';
 
-it('仕様書の参考値と一致する', () => {
+type Strat = 'cpu' | 'never';
+
+function play(strats: Strat[], seed: number) {
+  const n = strats.length;
+  const t = Table.create({ ...DEFAULT_TUNING, players: n }, strats.map((s, i) => ({ name: `${s}${i}`, cpu: true })), seed);
+  const r = createRng(seed).next;
+  let buys = 0;
+  let challengers = 0;
+  while (t.s.phase !== 'over') {
+    if (t.s.phase === 'shop' || t.s.phase === 'decide') {
+      const i = t.s.turn;
+      let a: Action;
+      if (strats[i] === 'never') a = t.s.phase === 'shop' ? { type: 'pass' } : t.legal(i)!.canGo ? { type: 'go' } : { type: 'retreat' };
+      else a = botAct(viewFor(t, i), i, r);
+      if (a.type === 'buy') buys++;
+      if (a.type === 'go') challengers++;
+      t.act(i, a);
+    } else if (t.s.phase === 'end') t.nextHand();
+    else t.auto();
+  }
+  return { t, buys, challengers };
+}
+
+it('装備なしの踏破率（手札5〜12）', () => {
   const r = createRng(42).next;
-  let allBust = 0, allBust2 = 0; const N = 100000;
-  for (let i = 0; i < N; i++) {
-    const d = shuffle(dungeonDeck(), r), a = shuffle(adventurerDeck(), r);
-    const F = sum(dealBoard(d));
-    if ([0, 1].every((k) => a[2 * k] + a[2 * k + 1] < F)) allBust2++;
-    if ([0, 1, 2].every((k) => a[2 * k] + a[2 * k + 1] < F)) allBust++;
-  }
-  console.log('2人全滅率', (allBust2 / N * 100).toFixed(1));
-  // 仕様書の参考値 19.7%
-  expect(Math.abs(allBust2 / N - 0.197)).toBeLessThan(0.008);
-  console.log('3人全滅率', (allBust / N * 100).toFixed(1));
-  const kinds: (HintKind | null)[] = [null, 'exact', 'rough', 'band', 'parity'];
-  const certainBy: Record<string, number> = {};
-  for (const k of kinds) {
-    let certain = 0; const M = 20000;
-    for (let i = 0; i < M; i++) {
-      const board = dealBoard(shuffle(dungeonDeck(), r)), a = shuffle(adventurerDeck(), r);
-      const hint = k ? makeHint(k, board[board.length - 2], board[board.length - 1], r) : null;
-      const b = bustRate(a[0] + a[1], boardTotalDist(visibleBoard(board, 4), hint));
-      if (b < 1e-9 || b > 1 - 1e-9) certain++;
+  const rate: number[] = [];
+  for (const size of [4, 5, 6, 7]) {
+    let ok = 0;
+    const N = 40000;
+    for (let i = 0; i < N; i++) {
+      const F = sum(shuffle(dungeonDeck(), r).slice(0, size).map(dVal));
+      const a = shuffle(adventurerDeck(), r);
+      if (a[0] + a[1] >= F) ok++;
     }
-    console.log('生死確定', k, (certain / M * 100).toFixed(1));
-    // ヒントがあると確定しやすくなることを確かめる
-    certainBy[String(k)] = certain / M;
+    rate.push(ok / N);
   }
-  for (const k of ['exact', 'rough', 'band', 'parity']) expect(certainBy[k]).toBeGreaterThan(certainBy.null);
-  let hands = 0, vanishedFrac = 0, drinkFrac = 0; const G = 60;
-  for (let g = 0; g < G; g++) {
-    const t = Table.create(DEFAULT_TUNING, [0, 1, 2].map((i) => ({ name: 'P' + i, cpu: true })), g * 7 + 1);
-    const rr = createRng(g + 99).next;
-    let lost = 0;
-    while (t.s.phase !== 'over') {
-      if (t.s.phase === 'bet') { const i = t.s.turn; const dd = botDrink(viewFor(t, i), i, rr); if (dd != null) t.drink(i, dd); t.act(i, botAct(viewFor(t, i), i, rr)); }
-      else if (t.s.phase === 'end') t.nextHand(); else t.auto();
-    }
-    hands += t.s.handNo; lost = t.s.stats.vanished / (t.s.stats.vanished + t.s.stats.drinks + sum(t.s.players.map(p=>p.chips)));
-    const start = 3 * DEFAULT_TUNING.startingChips;
-    vanishedFrac += t.s.stats.vanished / start; drinkFrac += t.s.stats.drinks / start;
+  console.log('装備なしの踏破率', rate.map((x) => (x * 100).toFixed(0)).join(' / '));
+  // 4体はほぼ踏破、7体はほぼ無理、6体が半々より少し下
+  expect(rate[0]).toBeGreaterThan(0.85);
+  expect(rate[2]).toBeGreaterThan(0.38);
+  expect(rate[2]).toBeLessThan(0.52);
+  expect(rate[3]).toBeLessThan(0.3);
+});
+
+it('考えて装備を買う CPU は、何も買わない相手に勝ち越す', () => {
+  let cpuWins = 0;
+  let games = 0;
+  let buys = 0;
+  let rounds = 0;
+  let challengers = 0;
+  for (let seed = 1; seed <= 24; seed++) {
+    const mix: Strat[] = seed % 2 ? ['cpu', 'never', 'cpu', 'never'] : ['never', 'cpu', 'never', 'cpu'];
+    const g = play(mix, seed * 7);
+    games++;
+    buys += g.buys;
+    challengers += g.challengers;
+    rounds += g.t.s.handNo;
+    const top = Math.max(...g.t.s.players.map((p) => p.chips));
+    const tops = g.t.s.players.map((p, i) => (p.chips === top ? i : -1)).filter((i) => i >= 0);
+    for (const i of tops) if (mix[i] === 'cpu') cpuWins += 1 / tops.length;
   }
-  expect(hands / G).toBeGreaterThan(12);
-  expect(hands / G).toBeLessThan(35);
-  console.log('平均ハンド数', (hands / G).toFixed(1), '消滅（ポット）比率', (vanishedFrac / G * 100).toFixed(1), '酒代', (drinkFrac / G * 100).toFixed(1));
-}, 100000);
+  console.log('CPU の勝率', ((cpuWins / games) * 100).toFixed(0), '% / 1ダンジョンの購入', (buys / rounds).toFixed(2), '/ 挑んだ人数', (challengers / rounds).toFixed(2));
+  expect(cpuWins / games).toBeGreaterThan(0.7);
+}, 120000);
