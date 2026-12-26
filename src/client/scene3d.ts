@@ -9,7 +9,7 @@ import type { RoomView } from '../game/protocol';
 import type { TableView } from '../game/view';
 import { CHAR_H, CHAR_W, paintChar, type CharLook } from './pixelart';
 import { CARD_LAYER, PixelPass } from './pixelpass';
-import { ATTR_MARK, dAttr, dVal } from '../rules/cards';
+import { ATTR_MARK, charmAttr, dAttr, dVal, isCharm, killedBy } from '../rules/cards';
 
 /** 属性の色（獣・不死・竜・魔） */
 export const ATTR_COLOR = ['#8fd17a', '#cdb8f0', '#ff8a6a', '#7fc0ff'];
@@ -124,12 +124,17 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 const NUM_FONT = (px: number) => `700 ${px}px Cinzel, "Shippori Mincho B1", serif`;
 
-type FaceKind = 'dungeon' | 'boss' | 'adv';
+type FaceKind = 'dungeon' | 'boss' | 'adv' | 'equip';
 const faceCache = new Map<string, THREE.CanvasTexture>();
 function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
   const key = `${kind}:${v}`;
   let t = faceCache.get(key);
   if (t) return t;
+  if (kind === 'equip') {
+    t = equipFaceTex(v);
+    faceCache.set(key, t);
+    return t;
+  }
   const pal = {
     dungeon: { a: '#34495c', b: '#1c2833', edge: '#6f93b3', ink: '#bfe3fb', glow: 'rgba(159,208,240,0.55)' },
     boss: { a: '#5a2f2a', b: '#2a1715', edge: '#d0806f', ink: '#ffd0c2', glow: 'rgba(240,120,100,0.6)' },
@@ -185,6 +190,69 @@ function faceTex(kind: FaceKind, v: number): THREE.CanvasTexture {
   });
   faceCache.set(key, t);
   return t;
+}
+
+/** 装備の表：武器は「+3」、護符は属性の印 */
+function equipFaceTex(e: number): THREE.CanvasTexture {
+  const charm = isCharm(e);
+  return cardTex(256, 356, (ctx, w, h) => {
+    roundRect(ctx, 0, 0, w, h, 22);
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, charm ? '#2c2438' : '#3a3022');
+    g.addColorStop(1, charm ? '#17121f' : '#1f1a12');
+    ctx.fillStyle = g;
+    ctx.fill();
+    const col = charm ? ATTR_COLOR[charmAttr(e)] : '#f0cf7a';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 7;
+    roundRect(ctx, 12, 12, w - 24, h - 24, 14);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = col;
+    if (charm) {
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2 - 20, 80, 0, Math.PI * 2);
+      ctx.lineWidth = 8;
+      ctx.stroke();
+      ctx.font = '800 110px "Shippori Mincho B1", serif';
+      ctx.fillText(ATTR_MARK[charmAttr(e)], w / 2, h / 2 - 16);
+    } else {
+      // 剣の形
+      ctx.save();
+      ctx.translate(w / 2, h / 2 - 70);
+      ctx.fillRect(-7, -60, 14, 92);
+      ctx.fillRect(-30, 30, 60, 10);
+      ctx.fillRect(-6, 40, 12, 28);
+      ctx.restore();
+      ctx.font = NUM_FONT(120);
+      ctx.fillText(`+${e}`, w / 2, h / 2 + 50);
+    }
+    ctx.font = '700 38px "Zen Kaku Gothic New", sans-serif';
+    ctx.fillText(charm ? '護符' : '武器', w / 2, h - 52);
+  });
+}
+
+/** 装備の裏 */
+function equipBackTex(): THREE.CanvasTexture {
+  return cardTex(256, 356, (ctx, w, h) => {
+    roundRect(ctx, 0, 0, w, h, 22);
+    ctx.fillStyle = '#e8dcc0';
+    ctx.fill();
+    roundRect(ctx, 14, 14, w - 28, h - 28, 12);
+    ctx.fillStyle = '#2b3a26';
+    ctx.fill();
+    ctx.strokeStyle = '#c9a85a';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.ellipse(w / 2, h / 2, 70, 100, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#e8c977';
+    ctx.font = '800 96px "Shippori Mincho B1", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('装', w / 2, h / 2 + 4);
+  });
 }
 
 function backTex(boss: boolean): THREE.CanvasTexture {
@@ -383,7 +451,7 @@ function boardPos(i: number, n: number): THREE.Vector3 {
 }
 
 const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
-const backMat = { normal: null as THREE.Material | null, boss: null as THREE.Material | null };
+const backMat = { normal: null as THREE.Material | null, boss: null as THREE.Material | null, equip: null as THREE.Material | null };
 
 class Card3D {
   /** 置き場所（移動はこちら） */
@@ -397,12 +465,13 @@ class Card3D {
   faceUp = false;
   /** 裏返す軸。自分の手札は前後（x）に返す：手前の縁を持ち上げて覗いたとき表が正立するように */
   flipAxis: 'x' | 'z' = 'z';
-  constructor(boss: boolean) {
+  constructor(boss: boolean | 'equip') {
     backMat.normal ??= new THREE.MeshStandardMaterial({ map: backTex(false), roughness: 0.6 });
     backMat.boss ??= new THREE.MeshStandardMaterial({ map: backTex(true), roughness: 0.6 });
+    backMat.equip ??= new THREE.MeshStandardMaterial({ map: equipBackTex(), roughness: 0.6 });
     this.front = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ roughness: 0.55, transparent: true }));
     this.front.rotation.x = -Math.PI / 2;
-    this.back = new THREE.Mesh(cardGeo, (boss ? backMat.boss : backMat.normal)!.clone());
+    this.back = new THREE.Mesh(cardGeo, (boss === 'equip' ? backMat.equip : boss ? backMat.boss : backMat.normal)!.clone());
     this.back.rotation.x = Math.PI / 2;
     (this.back.material as THREE.MeshStandardMaterial).transparent = true;
     this.front.position.y = 0.0006;
@@ -766,6 +835,10 @@ export class TavernScene {
   private seatChips: THREE.Group[] = [];
   private seatBets: THREE.Group[] = [];
   private seatCards: Card3D[][] = [];
+  /** 席ごとの装備のカード */
+  private seatEquip: Card3D[][] = [];
+  /** 装備の山（買うとここから滑ってくる） */
+  private equipPile = new THREE.Group();
   private board: Card3D[] = [];
   private pot = new THREE.Group();
   private handNo = -1;
@@ -1429,7 +1502,8 @@ export class TavernScene {
   private rebuildSeats(n: number, you: number, names: string[]) {
     for (const g of [...this.seatChips, ...this.seatBets]) this.scene.remove(g);
     for (const sp of this.playerSprites) if (sp) this.scene.remove(sp.mesh);
-    for (const cs of this.seatCards) for (const c of cs) this.scene.remove(c.group);
+    for (const cs of [...this.seatCards, ...this.seatEquip]) for (const c of cs) this.scene.remove(c.group);
+    this.seatEquip = [];
     this.playerSprites = [];
     this.seatChips = [];
     this.seatBets = [];
@@ -1442,7 +1516,8 @@ export class TavernScene {
       const isMe = i === you;
       const cp = isMe ? new THREE.Vector3(-0.42, TABLE_Y, 0.66) : this.seatPoint(i, 0.8);
       chips.position.copy(cp);
-      const bp = isMe ? new THREE.Vector3(0.0, TABLE_Y, 0.34) : this.seatPoint(i, 0.5);
+      // 使ったコインは、装備のカードの列の横に置く
+      const bp = isMe ? new THREE.Vector3(0.0, TABLE_Y, 0.34) : this.seatPoint(i, 0.5).add(this.seatSide(i, 0.17));
       bets.position.copy(bp);
       this.scene.add(chips, bets);
       this.seatChips.push(chips);
@@ -1462,10 +1537,85 @@ export class TavernScene {
         this.anchors.set(`seat-${i}`, new THREE.Vector3(ap.x, TABLE_Y + (outer ? 0.01 : 0.08), ap.z));
       } else this.playerSprites.push(null);
       this.seatCards.push([]);
+      this.seatEquip.push([]);
     }
   }
 
+  /** 席 i から見て右向きの、長さ len の卓上のずれ */
+  private seatSide(i: number, len: number): THREE.Vector3 {
+    const base = this.seatPoint(i, 1);
+    return new THREE.Vector3(-base.z, 0, base.x).normalize().multiplyScalar(len);
+  }
+
+  /** 装備のカード k 枚目（全 n 枚）の置き場所。表で並べるときは間を空ける */
+  private equipPos(i: number, k: number, n: number, open: boolean): { pos: THREE.Vector3; rot: number } {
+    if (i === this.you) {
+      // 自分：手札の右に、少しずつ重ねて並べる
+      const step = 0.07;
+      return { pos: new THREE.Vector3(0.2 + k * step, TABLE_Y + 0.003 + k * 0.0012, 0.66), rot: -0.04 };
+    }
+    const step = open ? 0.085 : 0.045;
+    const base = this.seatPoint(i, 0.55).add(this.seatSide(i, (k - (n - 1) / 2) * step));
+    base.y = TABLE_Y + 0.003 + k * 0.0012;
+    return { pos: base, rot: Math.atan2(base.x, base.z) };
+  }
+
   // ---------- 状態の反映 ----------
+  /** 装備の山を卓の右奥に積む（初回だけ） */
+  private ensureEquipPile() {
+    if (this.equipPile.children.length) return;
+    for (let k = 0; k < 6; k++) {
+      const c = new Card3D('equip');
+      c.group.scale.setScalar(0.7);
+      c.group.position.set(0, k * 0.0016, 0);
+      c.group.rotation.y = (k % 2 ? 1 : -1) * 0.03;
+      this.equipPile.add(c.group);
+    }
+    this.equipPile.position.set(0.74, TABLE_Y + 0.002, -0.16);
+    this.equipPile.rotation.y = -0.5;
+    this.scene.add(this.equipPile);
+  }
+
+  /** 装備のカードを買った枚数に合わせ、見えるものは表に返す */
+  private syncEquip(g: TableView, now: number) {
+    const showdown = g.phase === 'show' || ((g.phase === 'end' || g.phase === 'over') && !!g.result);
+    const from = this.equipPile.position.clone().setY(TABLE_Y + 0.05);
+    g.players.forEach((p, i) => {
+      const cards = this.seatEquip[i];
+      if (!cards) return;
+      const n = p.out ? 0 : p.equipCount;
+      while (cards.length < n) {
+        const c = new Card3D('equip');
+        c.group.scale.setScalar(i === this.you ? 0.62 : 0.5);
+        this.scene.add(c.group);
+        cards.push(c);
+        const k = cards.length - 1;
+        const { pos, rot } = this.equipPos(i, k, n, false);
+        c.group.rotation.y = rot;
+        this.slide(c.group, from, pos, now + 80, 420);
+        c.group.userData.layout = `false:${n}`;
+      }
+      while (cards.length > n) this.scene.remove(cards.pop()!.group);
+      const open = showdown && p.challenged;
+      cards.forEach((c, k) => {
+        const e = p.equip?.[k];
+        if (e != null && !c.faceUp) {
+          c.setFace('equip', e);
+          this.flip(c, true, now + (i === this.you ? 520 : 300 + k * 110), 380);
+        }
+        // 枚数が増えたら詰め直し、踏破で公開したら間を空けて並べ直す
+        const want = this.equipPos(i, k, n, open);
+        const layout = `${open}:${n}`;
+        if (c.group.userData.layout !== layout) {
+          c.group.userData.layout = layout;
+          const a = c.group.position.clone();
+          this.tween(now, 300, (t) => c.group.position.lerpVectors(a, want.pos, ease(t)));
+        }
+        c.group.visible = !p.out;
+      });
+    });
+  }
+
   update(r: RoomView, opts: { peek?: number[][] | null; replayShown?: number | null } = {}) {
     const g = r.game;
     if (!g) return;
@@ -1516,6 +1666,16 @@ export class TavernScene {
       } else if (v == null && c.faceUp) this.flip(c, false, now, 250);
     });
 
+    // 自分の護符で無効になる魔物は暗くする
+    const meV = g.players[you];
+    const killed =
+      g.result && (g.phase === 'end' || g.phase === 'over')
+        ? (g.result.killed[you] ?? [])
+        : meV.equip && !meV.folded && !meV.out
+          ? killedBy(meV.equip, vals.map((v, i) => (i < shown ? v : null)))
+          : [];
+    this.board.forEach((c, i) => c.tint(killed.includes(i) ? 0x6a6a6a : 0xffffff));
+
     // 手札
     g.players.forEach((p, i) => {
       const cards = this.seatCards[i];
@@ -1560,6 +1720,15 @@ export class TavernScene {
       if (fell && last && last.fell[i] == null) this.shake(cards, now);
     });
 
+    // 装備
+    this.ensureEquipPile();
+    this.syncEquip(g, now);
+    g.players.forEach((p, i) => {
+      if (p.folded && last && !last.folded[i]) this.muck(this.seatEquip[i] ?? [], now);
+      const fell = p.fellAt != null;
+      (this.seatEquip[i] ?? []).forEach((c) => c.tint(fell ? 0xff8f80 : 0xffffff));
+    });
+
     // チップ
     const chipsNow = g.players.map((p) => p.chips);
     // 席の前には、このダンジョンで使ったコイン（装備・入場料）を置く
@@ -1589,7 +1758,7 @@ export class TavernScene {
       this.turnRing.position.copy(this.seatChips[g.turn].position).setY(TABLE_Y + 0.002);
     } else this.turnRing.visible = false;
     if (g.button >= 0) {
-      const bp = g.button === you ? new THREE.Vector3(0.3, TABLE_Y, 0.62) : this.seatPoint(g.button, 0.66);
+      const bp = g.button === you ? new THREE.Vector3(-0.24, TABLE_Y, 0.5) : this.seatPoint(g.button, 0.66);
       this.dealerBtn.position.set(bp.x, TABLE_Y + 0.005, bp.z);
     }
 
@@ -1608,6 +1777,10 @@ export class TavernScene {
   private newHand(g: TableView, now: number) {
     for (const c of this.board) this.scene.remove(c.group);
     for (const cs of this.seatCards) for (const c of cs) this.scene.remove(c.group);
+    for (const cs of this.seatEquip) {
+      for (const c of cs) this.scene.remove(c.group);
+      cs.length = 0;
+    }
     this.board = [];
     const dealFrom = new THREE.Vector3(0, TABLE_Y + 0.3, -0.75);
     const n = g.board.length;
