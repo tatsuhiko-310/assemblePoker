@@ -30,7 +30,7 @@ export interface TableView {
   handsToIncrease: number;
   drinkPrice: number;
   button: number;
-  /** 卓に置かれた場（道＋ボス2枚、ボスは常に最後の2枚）。未公開は null、トラップは 0 */
+  /** 卓に置かれた場（道＋ボス2枚、ボスは常に最後の2枚）。未公開は null */
   board: (number | null)[];
   shown: number;
   boardSum: number;

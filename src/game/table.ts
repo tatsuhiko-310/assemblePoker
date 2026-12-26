@@ -1,11 +1,10 @@
 // 卓の進行エンジン。状態はすべて JSON にできる値で持ち、サーバー（Durable Object）とソロで共用する。
 // 時間の経過（ショーダウンの間、持ち時間切れ）はホスト側が auto() / timeout() を呼んで進める。
-import { BOSS_SIZE, HAND_SIZE, SHOWN_BY_STREET, TRAP_EXTRA, adventurerDeck, dealBoard, dungeonDeck, isTrap, sum } from '../rules/cards';
+import { BOSS_SIZE, HAND_SIZE, SHOWN_BY_STREET, adventurerDeck, dealBoard, dungeonDeck, sum } from '../rules/cards';
 import { HINT_KINDS, PATRON_NAMES, makeHint, type Hint } from '../rules/hints';
 import { anteFor, handsUntilIncrease, type Tuning } from '../rules/params';
 import { createRng, shuffle } from '../rules/random';
 
-const cardName = (c: number) => (isTrap(c) ? '罠' : String(c));
 
 export type Action = { type: 'fold' } | { type: 'check' } | { type: 'call' } | { type: 'raise'; to: number } | { type: 'allin' };
 
@@ -223,7 +222,7 @@ export class Table {
     const rng = createRng(s.rng);
     const dungeon = shuffle(dungeonDeck(), rng.next);
     const adventurers = shuffle(adventurerDeck(), rng.next);
-    // 場（道＋トラップで伸びる分＋ボス2枚）はハンド開始時に確定
+    // 場（道4枚＋ボス2枚）はハンド開始時に確定
     s.board = dealBoard(dungeon);
     const bossAt = s.board.length - BOSS_SIZE;
     const kinds = shuffle([...HINT_KINDS], rng.next);
@@ -367,9 +366,7 @@ export class Table {
     const before = s.shown;
     s.shown = SHOWN_BY_STREET[s.street];
     const cards = s.board.slice(before, s.shown);
-    this.log(`場に ${cards.map(cardName).join('・')} が開いた。場の合計 ${this.boardSum()}。`);
-    const traps = cards.filter(isTrap).length;
-    if (traps) this.log(`罠だ！ダンジョンが ${traps * TRAP_EXTRA} 枚伸びた。`, 'bad');
+    this.log(`場に ${cards.join('・')} が開いた。場の合計 ${this.boardSum()}。`);
     this.beginStreet();
   }
 
@@ -406,8 +403,7 @@ export class Table {
         s.shown++;
         const c = s.board[s.shown - 1];
         const F = this.boardSum();
-        if (isTrap(c)) this.log(`${s.shown}枚目は罠！ダンジョンが ${TRAP_EXTRA} 枚伸びた。場の合計 ${F}。`, 'bad');
-        else this.log(`${s.shown}枚目は ${c}${s.shown > s.board.length - BOSS_SIZE ? '（ボス）' : ''}。場の合計 ${F}。`, 'hl');
+        this.log(`${s.shown}枚目は ${c}${s.shown > s.board.length - BOSS_SIZE ? '（ボス）' : ''}。場の合計 ${F}。`, 'hl');
         for (let i = 0; i < this.n; i++) {
           const p = s.players[i];
           if (this.inHand(i) && p.fellAt === null && sum(p.hand) < F) {

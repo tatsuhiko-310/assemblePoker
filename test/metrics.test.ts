@@ -19,8 +19,8 @@ it('仕様書の参考値と一致する', () => {
     if ([0, 1, 2].every((k) => a[2 * k] + a[2 * k + 1] < F)) allBust++;
   }
   console.log('2人全滅率', (allBust2 / N * 100).toFixed(1));
-  // トラップ2枚・2枚追加（ボスは数字だけ）の試算では 30.2%
-  expect(Math.abs(allBust2 / N - 0.302)).toBeLessThan(0.008);
+  // 仕様書の参考値 19.7%
+  expect(Math.abs(allBust2 / N - 0.197)).toBeLessThan(0.008);
   console.log('3人全滅率', (allBust / N * 100).toFixed(1));
   const kinds: (HintKind | null)[] = [null, 'exact', 'rough', 'band', 'parity'];
   const certainBy: Record<string, number> = {};
@@ -33,7 +33,7 @@ it('仕様書の参考値と一致する', () => {
       if (b < 1e-9 || b > 1 - 1e-9) certain++;
     }
     console.log('生死確定', k, (certain / M * 100).toFixed(1));
-    // トラップで伏せ札の枚数が読めなくなるぶん、確定しにくい。ヒントがあると確定しやすくなることだけ確かめる
+    // ヒントがあると確定しやすくなることを確かめる
     certainBy[String(k)] = certain / M;
   }
   for (const k of ['exact', 'rough', 'band', 'parity']) expect(certainBy[k]).toBeGreaterThan(certainBy.null);

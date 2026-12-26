@@ -187,33 +187,19 @@ describe('ベット', () => {
   });
 });
 
-describe('トラップ', () => {
-  it('道にトラップがめくれると道が2枚伸び、伸びた先のトラップでさらに伸びる', () => {
-    // 山札の並び：1, 罠, 2, 3, 4, 罠, 5, 5 | 1, 2 → 道 = 1,罠,2,3,4,罠,5,5（4+2+2=8枚）、ボス = 次の数字2枚
-    const deck = [1, 0, 2, 3, 4, 0, 5, 5, 1, 2, 3, 4, 2];
-    expect(dealBoard(deck)).toEqual([1, 0, 2, 3, 4, 0, 5, 5, 1, 2]);
-    // ボスはトラップを飛ばして数字だけ
-    expect(dealBoard([1, 2, 3, 4, 0, 5, 1])).toEqual([1, 2, 3, 4, 5, 1]);
-  });
-  it('見せる場は、置かれた道（めくれた罠の分だけ伸びる）＋ボス2枚', () => {
-    const b = [1, 0, 2, 3, 4, 5, 5, 5];
+describe('場', () => {
+  it('場は山札の上から6枚（道4枚＋ボス2枚）、見せるのは公開済みの分だけ', () => {
+    expect(dealBoard([1, 2, 3, 4, 5, 5, 1, 2])).toEqual([1, 2, 3, 4, 5, 5]);
+    const b = [1, 2, 3, 4, 5, 5];
     expect(visibleBoard(b, 0)).toEqual([null, null, null, null, null, null]);
-    expect(visibleBoard(b, 3)).toEqual([1, 0, 2, null, null, null, null, null]);
-    expect(visibleBoard(b, 8)).toEqual(b);
+    expect(visibleBoard(b, 3)).toEqual([1, 2, 3, null, null, null]);
+    expect(visibleBoard(b, 6)).toEqual(b);
   });
-  it('ショーダウンでは伏せた札を1枚ずつめくり、落ちた枚数を記録する', () => {
-    // 道 1,罠,2,3,4,5 ／ ボス 5,5 → F = 25
-    const t = rigged(3, [1, 0, 2, 3, 4, 5, 5, 5], [[6, 7], [10, 10], [12, 13]]);
-    playToEnd(t);
-    expect(t.s.result!.F).toBe(25);
-    expect(t.s.players[0].fellAt).toBe(6); // 13：6枚目で 15
-    expect(t.s.players[1].fellAt).toBe(8); // 20：最後で 25
-    expect(t.s.result!.pots[0].winners).toEqual([2]);
-  });
-  it('トラップ込みの分布は和が1で、実際の配り方と平均が合う', () => {
+  it('場の分布は和が1で、実際の配り方と平均が合う', () => {
     const d = boardTotalDist([null, null, null, null, null, null], null);
     expect(sum(d)).toBeCloseTo(1, 9);
     const mean = d.reduce((a, p, f) => a + p * f, 0);
+    expect(mean).toBeCloseTo(18, 9);
     const r = createRng(3).next;
     let s = 0;
     const N = 40000;

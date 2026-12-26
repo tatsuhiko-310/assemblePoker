@@ -1,27 +1,21 @@
 // 場の最終合計 F の分布と、手札合計 H の勝率を厳密に計算する。
 // 共倒れ率（デバッグ表示）と CPU の判断で共用する。
-import { ADVENTURER, BOSS_SIZE, DUNGEON, TRAP, TRAP_COUNT, TRAP_EXTRA, sum } from '../rules/cards';
+import { ADVENTURER, BOARD_SIZE, BOSS_SIZE, DUNGEON, sum } from '../rules/cards';
 import { hintLikelihood, type Hint } from '../rules/hints';
 
-/** F の上限（道の最大 4+2×トラップ枚数 と ボス2枚がすべて 5 の場合） */
-const F_MAX = DUNGEON.max * (4 + TRAP_COUNT * TRAP_EXTRA + BOSS_SIZE);
+/** F の上限（6枚すべて 5 の場合） */
+const F_MAX = DUNGEON.max * BOARD_SIZE;
 
 /**
- * 卓に見えている場 board（道の置かれた分＋ボス2枚。未公開は null、トラップは 0）と、
+ * 卓に見えている場 board（道4枚＋ボス2枚。未公開は null）と、
  * （あれば）ボスについてのヒントから、F の確率分布を返す。添字が F。
- * 伏せた道の札もトラップでありうる（その場合さらに2枚伸びる）。ボスは数字カードだけから出る。
  */
 export function boardTotalDist(board: readonly (number | null)[], hint: Hint | null): number[] {
   const pathPart = board.slice(0, board.length - BOSS_SIZE);
   const bossPart = board.slice(board.length - BOSS_SIZE);
   const counts: number[] = [];
   for (let n = DUNGEON.min; n <= DUNGEON.max; n++) counts[n] = DUNGEON.copies;
-  let traps = TRAP_COUNT;
-  for (const c of board) {
-    if (c == null) continue;
-    if (c === TRAP) traps--;
-    else counts[c]--;
-  }
+  for (const c of board) if (c != null) counts[c]--;
   const base = sum(board.filter((c): c is number => c != null));
   const hiddenPath = pathPart.filter((c) => c == null).length;
   const bossKnown = bossPart.map((c) => c);
@@ -29,17 +23,17 @@ export function boardTotalDist(board: readonly (number | null)[], hint: Hint | n
   const useHint = hint && bossKnown.some((c) => c == null) ? hint : null;
 
   const memo = new Map<string, Float64Array>();
-  const key = (need: number, t: number) => `${need}|${t}|${counts.slice(DUNGEON.min).join(',')}`;
-  // 道の残り need 枚（トラップでさらに伸びる）とボスの未公開分を引いたときの、加算分の分布（重み付き）
+  const key = (need: number) => `${need}|${counts.slice(DUNGEON.min).join(',')}`;
+  // 道の残り need 枚とボスの未公開分を引いたときの、加算分の分布（重み付き）
   const rec = (need: number): Float64Array => {
-    const k = key(need, traps);
+    const k = key(need);
     const hit = memo.get(k);
     if (hit) return hit;
     const out = new Float64Array(F_MAX + 1);
     let nums = 0;
     for (let n = DUNGEON.min; n <= DUNGEON.max; n++) nums += counts[n];
     if (need > 0) {
-      const total = nums + traps;
+      const total = nums;
       for (let n = DUNGEON.min; n <= DUNGEON.max; n++) {
         if (counts[n] <= 0) continue;
         const p = counts[n] / total;
@@ -48,15 +42,8 @@ export function boardTotalDist(board: readonly (number | null)[], hint: Hint | n
         counts[n]++;
         for (let f = 0; f + n <= F_MAX; f++) if (sub[f]) out[f + n] += p * sub[f];
       }
-      if (traps > 0) {
-        const p = traps / total;
-        traps--;
-        const sub = rec(need - 1 + TRAP_EXTRA);
-        traps++;
-        for (let f = 0; f <= F_MAX; f++) if (sub[f]) out[f] += p * sub[f];
-      }
     } else {
-      // ボス：未公開の枠を数字カードから順に引く
+      // ボス：未公開の枠を残りの山札から引く
       const slots = bossKnown;
       const unknown = slots.filter((c) => c == null).length;
       if (unknown === 0) out[0] = 1;

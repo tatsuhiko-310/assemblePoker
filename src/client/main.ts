@@ -168,8 +168,6 @@ function card(v: number | null, kind: 'dungeon' | 'boss' | 'slot' | 'adv' | 'bac
   if (kind === 'slot') return `<div class="card slot ${cls}"></div>`;
   if (kind === 'back') return `<div class="card back ${cls}"><span class="mark"></span></div>`;
   if (kind === 'boss') return `<div class="card boss ${cls}"><span class="mark"></span><span class="cap">伏</span></div>`;
-  // トラップ（0）
-  if (v === 0 && kind === 'dungeon') return `<div class="card trap ${cls}"><span class="num">罠</span></div>`;
   return `<div class="card ${kind} ${cls}"><span class="num">${v}</span></div>`;
 }
 
@@ -230,7 +228,6 @@ function renderTitle(): string {
 function rulesBlock(): string {
   return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
     <p>手札は冒険者（6〜13）の2枚。場はダンジョン（1〜5）の道4枚とボス2枚で、ハンドの初めに決まっている。</p>
-    <p>ダンジョンの山札には<b>罠が2枚</b>混ざっている。罠は0点で、めくれると<b>道が2枚伸びる</b>（伸びた先の罠でさらに伸びる）。ボスに罠は出ない。</p>
     <p>道は 3枚 → 1枚 と開き、そのたびにベットする。残りの道とボス2枚は伏せたまま、ショーダウンで1枚ずつめくられる。</p>
     <p><b>場の合計に届かなければ全滅</b>。生き残った中で、場との差がいちばん小さいパーティがポットを取る。同点は山分け。誰も届かなければポットは消える。</p>
     <p>全員が降りて1人だけ残ったら、その人がポットを取る。このとき伏せた札はめくらない。</p>
@@ -361,19 +358,12 @@ function renderSeat(r: RoomView, i: number): string {
   </div>`;
 }
 
-/** まだ出ていない罠の数（伏せ札に罠が残っていれば、さらに伸びうる） */
-function trapsLeft(vals: readonly (number | null)[], shown: number): string {
-  const seen = vals.slice(0, shown).filter((c) => c === 0).length;
-  const left = 2 - seen;
-  const hiddenPath = Math.max(0, vals.length - 2 - shown);
-  return left > 0 && hiddenPath > 0 ? `（罠 残り${left}）` : '';
-}
 
 function renderBoard(g: TableView): string {
   const shown = replayShown ?? g.shown;
   const prevShown = replayShown != null ? replayShown - 1 : (prev?.game && prev.game.handNo === g.handNo ? prev.game.shown : 0);
   const boardVals = replayShown != null && g.debug ? g.debug.board : g.board;
-  // 場は 道（罠で伸びる）＋ボス2枚。ボスは常に最後の2枚
+  // 場は 道4枚＋ボス2枚。ボスは常に最後の2枚
   const n = boardVals.length;
   const bossAt = n - 2;
   const cards: string[] = [];
@@ -393,7 +383,7 @@ function renderBoard(g: TableView): string {
     <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}">
       <span class="fl">場の合計</span>
       <span class="fn num">${F}</span>
-      ${shown < n ? `<span class="fq">＋伏せ札 ${n - shown}枚${trapsLeft(boardVals, shown)}</span>` : '<span class="fq final">確定</span>'}
+      ${shown < n ? `<span class="fq">＋伏せ札 ${n - shown}枚</span>` : '<span class="fq final">確定</span>'}
     </div>
     <div class="pot ${potGone ? 'vanish' : ''}">
       <span class="pl">ポット</span><span class="pn num">${g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot}</span>
@@ -650,7 +640,7 @@ function boardTag(g: TableView): string {
   const potGone = g.phase === 'end' && g.result && g.result.vanished > 0;
   const pot = g.phase === 'end' || g.phase === 'over' ? (g.result ? sum(g.result.pots.map((p) => p.amount)) : 0) : g.pot;
   return `<div class="board3d" data-anchor="board" data-align="below">
-    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= vals.length ? 'final' : ''}">${shown < vals.length ? `＋伏せ ${vals.length - shown}枚${trapsLeft(vals, shown)}` : '確定'}</span></div>
+    <div class="fsum ${bumped || replayShown != null ? 'bump' : ''}"><span class="fl">場の合計</span><span class="fn num">${F}</span><span class="fq ${shown >= vals.length ? 'final' : ''}">${shown < vals.length ? `＋伏せ ${vals.length - shown}枚` : '確定'}</span></div>
     <div class="pot ${potGone ? 'vanish' : ''}"><span class="pl">ポット</span><span class="pn num">${pot}</span>${potGone ? `<span class="pv">${g.result!.vanished} が消えた</span>` : ''}</div>
   </div>`;
 }
