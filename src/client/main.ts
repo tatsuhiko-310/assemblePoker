@@ -654,27 +654,6 @@ function canBuyDrink(g: TableView): boolean {
   return acting(g) && me.drank == null && !me.folded && !me.out && me.chips >= g.drinkPrice;
 }
 
-function seatTag(r: RoomView, i: number): string {
-  const g = r.game!;
-  const p = g.players[i];
-  const m = r.members[i];
-  const turn = acting(g) && !p.acted && !p.folded && !p.out;
-  const pk = peekOf(r, i);
-  const hand = pk.hand;
-  const hintPeek = r.solo && dbg.peek && g.debug?.hints[i] ? `<div class="peek">「${esc(g.debug.hints[i]!)}」</div>` : '';
-  const cls = ['tag3d', 'seat3d', turn ? 'turn' : '', p.folded ? 'folded' : '', p.out ? 'out' : '', fellClass(g, i)].join(' ');
-  return `<div class="${cls}" data-anchor="seat-${i}">
-    <div class="who"><span class="nm">${esc(p.name)}</span>${m && !m.connected && !m.cpu ? '<span class="tag dim">切断</span>' : ''}</div>
-    <div class="line"><span class="chips num">${p.chips}</span>${p.spent > 0 && acting(g) ? `<span class="bet num">−${p.spent}</span>` : ''}</div>
-    ${hand && hand.length && !p.hand ? `<div class="mini">${hand.map((v) => `<span class="mc ghost">${v}</span>`).join('')}</div>` : ''}
-    ${equipRow({ ...p, equip: pk.equip })}
-    <div class="state">${outcomeLabel(g, i)}</div>
-    ${p.drank != null ? `<div class="drank">一杯 → ${esc(g.patrons[p.drank].name)}</div>` : ''}${hintPeek}
-    ${timerBar(r, i)}
-    ${deltaFloat(g, i)}
-  </div>`;
-}
-
 function patronTag(r: RoomView, k: number): string {
   const g = r.game!;
   const you = g.you ?? 0;
@@ -725,7 +704,6 @@ function renderHud(r: RoomView): string {
       <span class="status ${status}">${status === 'open' ? '' : '再接続中…'}</span>
     </header>
     ${boardTag(g)}
-    ${seatOrder(g).map((i) => seatTag(r, i)).join('')}
     ${g.patrons.map((_, k) => patronTag(r, k)).join('')}
     <button class="btn look-btn" data-act="look">${lookCounter ? '卓へ戻る' : 'カウンターを見る'}</button>
     ${me.hand?.length && !me.out && !me.folded && !revealing(g) ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : ''}

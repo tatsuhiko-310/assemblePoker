@@ -22,9 +22,10 @@ const CARD_W = 0.13;
 const CARD_H = 0.18;
 /** 卓を見るときと、カウンターを見るときのカメラの注視点 */
 // 卓は自分の席の後ろ上から見下ろす（奥にダンジョン、手前の縁に全員の席）
-const LOOK_TABLE = new THREE.Vector3(0, 0.76, 0.35);
+// 自分の席に座った目の高さ。横へなぞると首を振って周りを見回せる
+const LOOK_TABLE = new THREE.Vector3(0, 0.56, 0.2);
 const LOOK_COUNTER = new THREE.Vector3(-0.7, 1.35, -4.2);
-const CAM_POS = new THREE.Vector3(0, 3.0, 2.45);
+const CAM_POS = new THREE.Vector3(0, 1.62, 2.3);
 const PATRON_X = [-2.3, -1.25, -0.2, 0.85];
 const PATRON_Z = -4.05;
 /** カウンター：z は客側の前板、x は北端〜南端 */
@@ -1520,8 +1521,8 @@ export class TavernScene {
       const bets = new THREE.Group();
       const isMe = i === you;
       // 自分の前はプレイボード：左にコイン、右の奥に装備、右の手前に手札
-      const cp = isMe ? new THREE.Vector3(-0.5, TABLE_Y, 0.66) : this.seatPoint(i, 0.92);
-      if (isMe) this.anchors.set('mycoins', new THREE.Vector3(-0.5, TABLE_Y, 0.82));
+      const cp = isMe ? new THREE.Vector3(-0.5, TABLE_Y, this.myZ().coins) : this.seatPoint(i, 0.92);
+      if (isMe) this.anchors.set('mycoins', new THREE.Vector3(-0.5, TABLE_Y, this.myZ().coins + 0.14));
       chips.position.copy(cp);
       // 使ったコインは、装備のカードの列の横に置く
       const bp = isMe ? new THREE.Vector3(-0.3, TABLE_Y, 0.46) : this.seatPoint(i, 0.66).add(this.seatSide(i, 0.17));
@@ -1529,15 +1530,25 @@ export class TavernScene {
       this.scene.add(chips, bets);
       this.seatChips.push(chips);
       this.seatBets.push(bets);
-      // 全員が卓の手前側（カメラの側）に座るので、人物の絵は出さず名札だけにする
-      this.playerSprites.push(null);
+      // ほかのプレイヤーは名札を出さず、姿と卓の上の物だけで判断する
       if (!isMe) {
-        const ap = this.seatPoint(i, 0.9);
-        this.anchors.set(`seat-${i}`, new THREE.Vector3(ap.x, TABLE_Y, ap.z));
-      }
+        const look = PLAYER_LOOKS[names[i]] ?? HUMAN_LOOKS[i % HUMAN_LOOKS.length];
+        const sp = new CharSprite(look, 1.4, 0xe0d4c8);
+        const p = this.seatPoint(i, 1.18);
+        // 下半身は卓の縁に隠れる高さに座らせる
+        sp.mesh.position.set(p.x, 0.05, p.z);
+        this.scene.add(sp.mesh);
+        this.playerSprites.push(sp);
+      } else this.playerSprites.push(null);
       this.seatCards.push([]);
       this.seatEquip.push([]);
     }
+  }
+
+  /** 自分の前の並び（奥から装備・手札）。縦長の画面では手前の縁へ寄せる */
+  private myZ(): { equip: number; hand: number; coins: number } {
+    const d = this.camera.aspect < 1 ? 0.22 : 0;
+    return { equip: 0.74 + d, hand: 1.06 + d, coins: 0.86 + d };
   }
 
   /** 席 i から見て右向きの、長さ len の卓上のずれ */
@@ -1552,7 +1563,7 @@ export class TavernScene {
       // 自分：手札の右に、少しずつ重ねて並べる
       // 自分：手札の奥に、横一列に並べる
       const step = 0.14;
-      return { pos: new THREE.Vector3(-0.1 + k * step, TABLE_Y + 0.003, 0.5), rot: 0 };
+      return { pos: new THREE.Vector3(-0.1 + k * step, TABLE_Y + 0.003, this.myZ().equip), rot: 0 };
     }
     const step = open ? 0.12 : 0.06;
     const base = this.seatPoint(i, 0.66).add(this.seatSide(i, (k - (n - 1) / 2) * step));
@@ -1689,7 +1700,7 @@ export class TavernScene {
           if (open && !c.faceUp) {
             // ショーダウンでは重なりを解いて2枚を並べ直してから表に返す
             const from = c.group.position.clone();
-            const to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, 0.8);
+            const to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, this.myZ().hand);
             const r0 = c.group.rotation.y;
             this.tween(now, 280, (t) => {
               const e = ease(t);
@@ -1731,8 +1742,8 @@ export class TavernScene {
 
     // チップ
     const chipsNow = g.players.map((p) => p.chips);
-    // 装備に使ったコインは置かずに消えるだけ。挑んだ人の前にだけ入場料を置く
-    const betsNow = g.players.map((p) => (g.phase === 'end' || g.phase === 'over' || !p.challenged ? 0 : g.entryFee));
+    // 装備や入場料に使ったコインは、卓に置かずに消えるだけ
+    const betsNow = g.players.map(() => 0);
     g.players.forEach((_, i) => {
       if (!last || last.chips[i] !== chipsNow[i] || this.seatChips[i].children.length === 0) buildChips(this.seatChips[i], chipsNow[i]);
       if (!last || last.bets[i] !== betsNow[i]) {
@@ -1795,11 +1806,11 @@ export class TavernScene {
           let to: THREE.Vector3;
           if (i === this.you) {
             // 装備の列の手前に、2枚を横に並べる
-            to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, 0.8);
+            to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, this.myZ().hand);
             c.group.rotation.y = 0;
             c.group.scale.setScalar(1.7);
             c.useFrontFlip();
-            this.anchors.set('myhand', new THREE.Vector3(0.065, TABLE_Y + 0.01, 0.8));
+            this.anchors.set('myhand', new THREE.Vector3(0.065, TABLE_Y + 0.01, this.myZ().hand));
           } else {
             const base = this.seatPoint(i, 0.78);
             const side = new THREE.Vector3(-base.z, 0, base.x).normalize().multiplyScalar(0.1 * (k ? 1 : -1));
@@ -1925,6 +1936,8 @@ export class TavernScene {
   // ---------- 視線の操作 ----------
   setLook(counter: boolean) {
     this.lookTarget = counter ? 1 : 0;
+    // ボタンで切り替えたら正面を向き直す
+    this.yaw = 0;
   }
 
   private bindInput() {
@@ -1948,7 +1961,7 @@ export class TavernScene {
       if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
       // 下へドラッグすると視線が上がる（画面を引き下ろす感覚）
       this.lookTarget = Math.min(1, Math.max(0, d.look + dy / (el.clientHeight * 0.45)));
-      this.yaw = Math.max(-0.45, Math.min(0.45, d.yaw - dx / el.clientWidth));
+      this.yaw = Math.max(-1.6, Math.min(1.6, d.yaw - (dx / el.clientWidth) * 1.6));
     });
     const up = (e: PointerEvent) => {
       this.peeking = false;
@@ -2033,15 +2046,14 @@ export class TavernScene {
     this.look += (this.lookTarget - this.look) * (this.drag ? 0.35 : 0.08);
     if (Math.abs(this.look - this.lookTarget) < 0.001) this.look = this.lookTarget;
     if ((prevLook > 0.5) !== (this.look > 0.5)) this.hooks.onLook?.(this.look > 0.5);
-    if (!this.drag) this.yaw *= 0.92;
     const aspect = this.camera.aspect;
     // 縦長の画面では少し引いて、卓の幅が収まるようにする
     const back = aspect < 1.2 ? (1.2 - aspect) : 0;
     const e = ease(this.look);
-    const tableLook = LOOK_TABLE.clone().add(new THREE.Vector3(0, back * 0.12, -back * 0.1));
+    const tableLook = LOOK_TABLE.clone().add(new THREE.Vector3(0, -back * 0.1, back * 0.1));
     const counterLook = LOOK_COUNTER.clone().add(new THREE.Vector3(0, -back * 0.8, 0));
     const target = new THREE.Vector3().lerpVectors(tableLook, counterLook, e);
-    const pos = CAM_POS.clone().add(new THREE.Vector3(0, back * 0.9 * (1 - e), back * 0.55 * (1 - e * 0.6)));
+    const pos = CAM_POS.clone().add(new THREE.Vector3(0, back * 0.4 * (1 - e), back * 0.55 * (1 - e * 0.6)));
     this.camera.position.copy(pos);
     // 卓は横幅で合わせる（下にプレイボードがあって横長になりやすい）
     const fovTable = Math.min(70, Math.max(30, (2 * Math.atan(Math.tan((74 * Math.PI) / 360) / aspect) * 180) / Math.PI));
