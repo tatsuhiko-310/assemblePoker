@@ -572,12 +572,3 @@ blockquote.hint .who { display: block; font-family: var(--body); font-size: 11px
 /* ドットの粗さの切り替え */
 .pixel-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
 .pixel-pick > span { color: var(--dim); font-size: 12px; margin-right: 4px; }
-/* 残機 */
-.lives { display: inline-flex; gap: 1px; margin-left: 6px; font-style: normal; font-size: 12px; line-height: 1; vertical-align: middle; letter-spacing: 0; }
-.lives i { font-style: normal; }
-.lives i.on { color: #e0584a; text-shadow: 0 0 4px rgba(224, 88, 74, 0.5); }
-.lives i.off { color: rgba(224, 88, 74, 0.35); }
-.lives i.lost { animation: life-lost 0.9s ease-out 2; }
-@keyframes life-lost { 0%, 100% { transform: none; } 20% { transform: scale(1.6) rotate(-12deg); color: #ff8070; } 60% { transform: scale(0.9) rotate(8deg); } }
-.lost-line { font-size: 13px; margin: 4px 0; color: var(--dim); }
-.lost-line.bad { color: #e0806e; }

@@ -32,8 +32,6 @@ export interface PlayerState {
   drank: number | null;
   /** ショーダウンで場に届かなくなったタイミング（場の何枚目をめくったときか） */
   fellAt: number | null;
-  /** 残機。ショーダウンで場に届かないたびに1つ減り、0で脱落 */
-  lives: number;
 }
 
 export interface PatronState {
@@ -60,8 +58,6 @@ export interface HandResult {
   /** 降りずに残った人の H−F（foldWin のときは空） */
   diff: (number | null)[];
   eliminated: number[];
-  /** このハンドで残機を失った人 */
-  lostLife: number[];
 }
 
 export interface LogEntry {
@@ -130,7 +126,6 @@ export class Table {
         acted: false,
         drank: null,
         fellAt: null,
-        lives: tuning.lives,
       })),
       handNo: 0,
       button: -1,
@@ -153,7 +148,7 @@ export class Table {
       seq: 0,
     };
     const t = new Table(s);
-    t.log(`対戦開始。ゴールドが尽きるか、残機（${tuning.lives}）を失いきった人から抜けていく。`, 'hl');
+    t.log('対戦開始。ゴールドが尽きた人から抜けていく。', 'hl');
     t.startHand();
     return t;
   }
@@ -457,7 +452,7 @@ export class Table {
     const pot = this.pot;
     s.players[w].chips += pot;
     this.log(`${s.players[w].name}が ${pot} を獲得。残りの札はめくらない。`, 'good');
-    this.finish({ foldWin: w, F: null, pots: [{ amount: pot, eligible: [w], winners: [w], vanished: false }], vanished: 0, diff: [], lostLife: [] });
+    this.finish({ foldWin: w, F: null, pots: [{ amount: pot, eligible: [w], winners: [w], vanished: false }], vanished: 0, diff: [] });
   }
 
   private startShowdown() {
@@ -528,17 +523,7 @@ export class Table {
     if (vanished > 0) this.log(`　→ 誰も場に届かず ${vanished} が消えた。`, 'bad');
     s.stats.vanished += vanished;
     const diff = s.players.map((p, i) => (this.inHand(i) ? sum(p.hand) - F : null));
-    // 場に届かなかった人は残機を1つ失う（降りた人は失わない）
-    const lostLife: number[] = [];
-    for (let i = 0; i < this.n; i++) {
-      const p = s.players[i];
-      if (this.inHand(i) && p.fellAt !== null) {
-        p.lives = Math.max(0, this.livesOf(i) - 1);
-        lostLife.push(i);
-        this.log(`　${p.name}は残機を1つ失った（残り ${p.lives}）。`, 'bad');
-      }
-    }
-    this.finish({ foldWin: null, F, pots, vanished, diff, lostLife });
+    this.finish({ foldWin: null, F, pots, vanished, diff });
   }
 
   /** 支払額の段階ごとにポットを分ける。資格＝その段階まで払っていて降りていない人 */
@@ -564,38 +549,16 @@ export class Table {
     return pots;
   }
 
-  /** 残機（古い保存データには無いので設定値で補う） */
-  livesOf(i: number): number {
-    return this.s.players[i].lives ?? this.s.tuning.lives ?? 3;
-  }
-
   private finish(r: Omit<HandResult, 'delta' | 'eliminated'>) {
     const s = this.s;
     const eliminated: number[] = [];
-    const broke = (i: number) => s.players[i].chips <= 0;
-    const dead = (i: number) => this.livesOf(i) <= 0;
-    const falling = s.players.map((p, i) => i).filter((i) => !s.players[i].out && (broke(i) || dead(i)));
-    const staying = s.players.filter((p, i) => !p.out && !falling.includes(i)).length;
-    // 残り全員が同時に力尽きたら、その中でゴールドの多い人が勝ち残る
-    let lastStand: number | null = null;
-    if (staying === 0 && falling.length > 1) {
-      const rich = Math.max(...falling.map((i) => s.players[i].chips));
-      if (rich > 0) lastStand = falling.find((i) => s.players[i].chips === rich)!;
-    }
-    for (const i of falling) {
+    for (let i = 0; i < this.n; i++) {
       const p = s.players[i];
-      if (i === lastStand) {
-        this.log(`全員が同時に力尽きたが、ゴールドの多い${p.name}が勝ち残った。`, 'hl');
-        continue;
+      if (!p.out && p.chips <= 0) {
+        p.out = true;
+        eliminated.push(i);
+        this.log(`${p.name}は脱落。`, 'bad');
       }
-      p.out = true;
-      eliminated.push(i);
-      if (!broke(i)) {
-        // 残機を失いきった人の持ち金は消える
-        s.stats.vanished += p.chips;
-        this.log(`${p.name}は残機を失いきって脱落。持っていた ${p.chips} は消えた。`, 'bad');
-        p.chips = 0;
-      } else this.log(`${p.name}は脱落。`, 'bad');
     }
     // ポットは配り終えた（または消えた）
     for (const p of s.players) {

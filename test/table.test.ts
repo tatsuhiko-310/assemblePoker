@@ -70,44 +70,6 @@ describe('ヒント', () => {
   });
 });
 
-describe('残機', () => {
-  it('ショーダウンで場に届かないと残機を1つ失い、届いた人と降りた人は失わない', () => {
-    // F = 20。P0=19 は落ちる、P1=21 は勝つ、P2 は降りる
-    const t = rigged(3, [1, 2, 3, 4, 5, 5], [[6, 13], [10, 11], [6, 7]]);
-    let guard = 0;
-    while (t.s.phase !== 'end' && guard++ < 50) {
-      if (t.s.phase === 'bet') t.act(t.s.turn, t.s.turn === 2 ? { type: 'fold' } : t.legal(t.s.turn)!.check ? { type: 'check' } : { type: 'call' });
-      else t.auto();
-    }
-    expect(t.s.players.map((p) => p.lives)).toEqual([2, 3, 3]);
-    expect(t.s.result!.lostLife).toEqual([0]);
-    expect(viewFor(t, 1).players[0].lives).toBe(2);
-  });
-  it('残機がなくなると持ち金ごと脱落する', () => {
-    const t = rigged(3, [1, 2, 3, 4, 5, 5], [[6, 13], [10, 11], [6, 7]]);
-    t.s.players[0].lives = 1;
-    playToEnd(t);
-    expect(t.s.players[0].out).toBe(true);
-    expect(t.s.players[0].chips).toBe(0);
-    expect(t.s.result!.eliminated).toContain(0);
-    // P2（13）も落ちたが残機が残っているので続行
-    expect(t.s.players[2].out).toBe(false);
-    expect(t.s.players[2].lives).toBe(2);
-  });
-  it('残り全員が同時に残機を失いきったら、ゴールドの多い人が勝ち残る', () => {
-    // F = 20。2人とも届かない
-    const t = rigged(2, [1, 2, 3, 4, 5, 5], [[6, 7], [6, 8]]);
-    t.s.players.forEach((p) => (p.lives = 1));
-    t.s.players[1].chips += 30;
-    playToEnd(t);
-    expect(t.s.players[0].out).toBe(true);
-    expect(t.s.players[1].out).toBe(false);
-    t.nextHand();
-    expect(t.s.phase).toBe('over');
-    expect(t.s.winner).toBe(1);
-  });
-});
-
 describe('判定', () => {
   it('場以上のうち場に最も近い人が勝つ', () => {
     // F = 1+2+3+4+5+5 = 20

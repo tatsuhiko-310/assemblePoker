@@ -18,8 +18,6 @@ export interface PlayerView {
   /** 見えている手札（自分のもの、またはショーダウンで公開されたもの） */
   hand: number[] | null;
   fellAt: number | null;
-  /** 残機 */
-  lives: number;
   connected: boolean;
 }
 
@@ -72,7 +70,6 @@ export function viewFor(t: Table, you: number | null, opts: { connected?: boolea
     drank: p.drank,
     hand: i === you || (showdown && !p.folded && !p.out && p.hand.length) ? [...p.hand] : null,
     fellAt: p.fellAt,
-    lives: t.livesOf(i),
     connected: opts.connected?.[i] ?? true,
   }));
   const me = you != null ? s.players[you] : null;
