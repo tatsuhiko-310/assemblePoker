@@ -71,12 +71,12 @@ describe('ヒント', () => {
 });
 
 describe('判定', () => {
-  it('場以上のうち場に最も近い人が勝つ', () => {
+  it('場以上のうち手札の合計が最も高い人が勝つ', () => {
     // F = 1+2+3+4+5+5 = 20
     const t = rigged(3, [1, 2, 3, 4, 5, 5], [[6, 13], [10, 11], [6, 7]]);
     playToEnd(t);
     expect(t.s.result!.F).toBe(20);
-    expect(t.s.result!.pots[0].winners).toEqual([1]); // 21 が最も近い（19 は落ちる）
+    expect(t.s.result!.pots[0].winners).toEqual([1]); // 21 が最も高い生き残り（19 は落ちる）
     expect(t.s.players[2].fellAt).not.toBeNull();
   });
   it('5枚目で落ちた人と6枚目で落ちた人を区別する', () => {
@@ -146,8 +146,8 @@ describe('ベット', () => {
     expect(t.s.phase).toBe('show');
   });
   it('サイドポット：少ない額でオールインした人は自分の段階までしか取れない', () => {
-    const t = rigged(3, [1, 1, 1, 1, 1, 1], [[6, 6], [12, 13], [13, 13]], [20, 100, 100]);
-    // P0=12 が最も近い。チップ 20 でオールイン
+    const t = rigged(3, [1, 1, 1, 1, 1, 1], [[13, 13], [12, 13], [6, 6]], [20, 100, 100]);
+    // P0=26 が最も高い。チップ 20 でオールイン
     for (let g = 0; t.s.phase === 'bet' && g < 30; g++) {
       const i = t.s.turn;
       if (i === 0) t.act(i, { type: 'allin' });

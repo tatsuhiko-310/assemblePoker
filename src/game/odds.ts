@@ -112,7 +112,7 @@ export function opponentHandDist(myHand: readonly number[]): number[] {
 
 /**
  * 手札 H で、相手 opponents 人（独立とみなす）と勝負したときの期待取り分（0〜1）。
- * 場に届いたうえで、相手が誰も「場以上かつ自分より近い」にならなければ勝ち。同点は折半。
+ * 場に届いたうえで、自分より手札の合計が高い相手がいなければ勝ち（高い相手は必ず場に届く）。同点は折半。
  */
 export function equity(H: number, dist: readonly number[], opp: readonly number[], opponents: number): number {
   let eq = 0;
@@ -120,7 +120,7 @@ export function equity(H: number, dist: readonly number[], opp: readonly number[
     const pF = dist[F];
     if (pF === 0) continue;
     let better = 0;
-    for (let h = F; h < H; h++) better += opp[h] ?? 0;
+    for (let h = H + 1; h < opp.length; h++) better += opp[h] ?? 0;
     const tie = opp[H] ?? 0;
     const clear = 1 - better - tie;
     // 同点の相手 t 人と山分け：Σ C(n,t) tie^t clear^(n−t) / (t+1)

@@ -506,15 +506,15 @@ export class Table {
         vanished += pot.amount;
         continue;
       }
-      // 生き残りのうち H−F が最小の人が勝つ
-      const best = Math.min(...survivors.map((i) => sum(s.players[i].hand)));
+      // 生き残りのうち手札の合計 H が最大の人が勝つ
+      const best = Math.max(...survivors.map((i) => sum(s.players[i].hand)));
       const winners = order.filter((i) => survivors.includes(i) && sum(s.players[i].hand) === best);
       const share = Math.floor(pot.amount / winners.length);
       for (const w of winners) s.players[w].chips += share;
       // 端数は最初の勝者へ
       s.players[winners[0]].chips += pot.amount - share * winners.length;
       pot.winners = winners;
-      this.log(`　→ ${winners.map((w) => s.players[w].name).join('・')}が ${pot.amount} を獲得（場との差 +${best - F}）`, 'good');
+      this.log(`　→ ${winners.map((w) => s.players[w].name).join('・')}が ${pot.amount} を獲得（手札の合計 ${best}）`, 'good');
     }
     if (vanished > 0) this.log(`　→ 誰も場に届かず ${vanished} が消えた。`, 'bad');
     s.stats.vanished += vanished;
