@@ -97,23 +97,32 @@ describe('ヒント', () => {
 });
 
 describe('進行', () => {
-  it('規模4〜7、最初は最後の3枚が伏せ、買い物1のあとに1枚開く', () => {
+  it('規模4〜7、最初は最後の3枚が伏せ。まず挑むか撤退か、挑んだ人だけが買い物、そのあと踏破', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 11);
     const n = t.s.board.length;
     expect(n).toBeGreaterThanOrEqual(4);
     expect(n).toBeLessThanOrEqual(7);
     expect(t.s.shown).toBe(n - 3);
-    expect(t.s.phase).toBe('shop');
+    expect(t.s.phase).toBe('decide');
+    expect(t.legal(0)!.canBuy).toBe(false);
     // 順番はない：誰からでも動ける
-    for (const k of [2, 0, 1]) expect(t.act(k, { type: 'pass' })).toBeNull();
+    for (const [k, a] of [[2, 'go'], [0, 'retreat'], [1, 'go']] as const) expect(t.act(k, { type: a })).toBeNull();
+    // 決まったら1体が姿を見せ、挑んだ人だけが買い物
     expect(t.s.shown).toBe(n - 2);
     expect(t.s.phase).toBe('shop');
-    for (const k of [1, 2, 0]) t.act(k, { type: 'pass' });
-    expect(t.s.phase).toBe('decide');
+    expect(t.legal(0)).toBeNull();
+    expect(t.pending().sort()).toEqual([1, 2]);
+    t.act(1, { type: 'pass' });
+    t.act(2, { type: 'pass' });
+    expect(t.s.phase).toBe('show');
+  });
+  it('誰も挑まなければ、買い物を飛ばして踏破（正体を確かめるだけ）へ', () => {
+    const t = Table.create(DEFAULT_TUNING, seats(3), 16);
+    for (const k of [0, 1, 2]) t.act(k, { type: 'retreat' });
+    expect(t.s.phase).toBe('show');
   });
   it('挑むか撤退かは全員がそろうまで伏せておく', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 14);
-    for (let r = 0; r < 2; r++) for (const k of [0, 1, 2]) t.act(k, { type: 'pass' });
     const c0 = t.s.players[0].chips;
     t.act(0, { type: 'go' });
     t.act(1, { type: 'retreat' });
@@ -127,14 +136,18 @@ describe('進行', () => {
     expect(t.s.players[0].chips).toBe(c0 - DEFAULT_TUNING.entryFee);
     expect(t.s.players[1].folded).toBe(true);
   });
-  it('時間切れは、まだの人全員を「買わない」／「撤退」にする', () => {
+  it('時間切れは、まだの人全員を「撤退」／「準備完了」にする', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 15);
-    t.act(1, { type: 'pass' });
+    t.act(1, { type: 'go' });
     expect(t.timeout()).toBe(true);
-    expect(t.s.street).toBe(1);
+    expect(t.s.players[0].folded).toBe(true);
+    expect(t.s.phase).toBe('shop');
+    expect(t.timeout()).toBe(true);
+    expect(t.s.phase).toBe('show');
   });
   it('装備を買っても準備完了までは続けて買え、値段が上がる。中身は本人にしか見えない', () => {
     const t = Table.create(DEFAULT_TUNING, seats(3), 12);
+    for (const k of [0, 1, 2]) t.act(k, { type: 'go' });
     const i = 1;
     const c0 = t.s.players[i].chips;
     expect(t.act(i, { type: 'buy' })).toBeNull();
@@ -147,13 +160,12 @@ describe('進行', () => {
     expect(viewFor(t, other).players[i].equip).toBeNull();
     expect(viewFor(t, other).players[i].equipCount).toBe(2);
   });
-  it('撤退した人は入場料を払わず、装備の代金は戻らない', () => {
+  it('撤退した人は入場料も装備の代金も払わない', () => {
     const t = Table.create(DEFAULT_TUNING, seats(2), 13);
     const i = 0;
-    t.act(i, { type: 'buy' });
-    const after = t.s.players[i].chips;
+    const before = t.s.players[i].chips;
     playToEnd(t, (j, tt) => (j === i && tt.s.phase === 'decide' ? 'retreat' : null));
-    expect(t.s.players[i].chips).toBe(after);
+    expect(t.s.players[i].chips).toBe(before);
     expect(t.s.result!.margins[i]).toBeNull();
   });
 });

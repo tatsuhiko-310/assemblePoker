@@ -3,8 +3,9 @@
 //
 // 1ダンジョンの流れ：
 //   規模（4〜7枚）と報酬が決まり、最後の3枚以外が表で並ぶ → 手札2枚 →
-//   買い物1（全員が同時に、装備を何枚でも買える。済んだら「準備完了」）→ 1枚公開 → 買い物2 →
-//   挑むか撤退か（全員が同時に決め、そろってから明かす。挑むなら入場料）→ 踏破（伏せ札を1枚ずつめくる）→
+//   1. 手札を見て、挑むか撤退か（全員が同時に決め、そろってから明かす。挑むなら入場料）→ 1枚公開 →
+//   2. 挑んだ人だけ装備を買う（全員が同時に、何枚でも。済んだら「準備完了」）→
+//   3. 踏破（伏せ札を1枚ずつめくる）→ 4. 結果：
 //   手札＋武器 −（護符で無効にした後のダンジョン）が 0 以上の人のうち、いちばん高い人が報酬を取る。
 import {
   BOSS_SIZE,
@@ -30,7 +31,7 @@ import { createRng, shuffle } from '../rules/random';
 export type Action = { type: 'buy' } | { type: 'pass' } | { type: 'go' } | { type: 'retreat' };
 
 /**
- * shop：買い物（street 0＝1回目、1＝2回目） / decide：挑むか撤退か /
+ * decide：挑むか撤退か（street 0） / shop：挑んだ人の買い物（street 1） /
  * show：踏破（showStep 0＝手札公開、以降は伏せ札を1枚ずつ） / end：結果表示中 / over：対戦終了
  */
 export type Phase = 'shop' | 'decide' | 'show' | 'end' | 'over';
@@ -242,7 +243,7 @@ export class Table {
       deal += HAND_SIZE;
     }
     this.log(`ダンジョン ${s.handNo}/${s.tuning.dungeons}：${size}体の魔物、報酬 ${s.reward}。`, 'hl');
-    this.beginStreet('shop');
+    this.beginStreet('decide');
   }
 
   private beginStreet(phase: 'shop' | 'decide') {
@@ -334,16 +335,19 @@ export class Table {
       this.touch();
       return;
     }
-    if (s.phase === 'decide') this.revealDecisions();
-    if (s.phase === 'shop' && s.street === 0) {
-      s.street = 1;
-      s.shown++;
-      this.log(`${s.shown}体目の魔物が姿を見せた：${s.board[s.shown - 1] % 10}。`);
-      this.beginStreet('shop');
-    } else if (s.phase === 'shop') {
-      s.street = 2;
-      this.beginStreet('decide');
-    } else this.startShowdown();
+    if (s.phase === 'decide') {
+      this.revealDecisions();
+      // 挑む人がいれば1体姿を見せてから、挑んだ人だけが装備を買う
+      if (s.players.some((p, i) => this.inHand(i) && p.challenged)) {
+        s.street = 1;
+        s.shown++;
+        this.log(`${s.shown}体目の魔物が姿を見せた：${dVal(s.board[s.shown - 1])}。`);
+        this.beginStreet('shop');
+        return;
+      }
+    }
+    s.street = 2;
+    this.startShowdown();
   }
 
   /** 全員が決めたら、挑む人と撤退する人を一度に明かす */
@@ -360,7 +364,7 @@ export class Table {
         this.log(`${p.name}：挑む${this.entryFee ? `（入場料 −${this.entryFee}）` : ''}`, 'hl');
       } else {
         p.folded = true;
-        this.log(`${p.name}：撤退した${p.equip.length ? '（装備は無駄になった）' : ''}`);
+        this.log(`${p.name}：撤退した`);
       }
     }
   }

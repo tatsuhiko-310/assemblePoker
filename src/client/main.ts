@@ -242,9 +242,9 @@ function rulesBlock(): string {
   const rw = DUNGEON_SIZES.map((n) => `${n}体＝${REWARD[n]}`).join('／');
   return `<details class="panel rules" data-k="rules"><summary>遊び方</summary>
     <p>決まった数のダンジョンを順に巡り、最後に<b>コインがいちばん多い人</b>の勝ち。コインが尽きて入場料も払えなくなったら脱落。</p>
-    <p>ダンジョンは魔物（1〜5、属性は獣・不死・竜・魔）が4〜7体。数が多いほど報酬が大きい（${rw}）。最初は最後の3体が伏せてあり、1回目の買い物のあとに1体が姿を見せる。最後の2体（ボス）は挑むまで分からない。</p>
-    <p>手札は冒険者（5〜12）の2枚。手番はなく、全員が同時に<b>装備</b>を買って強くなれる。値段は1枚目3、2枚目5、3枚目7…と上がり、何が出るかは引くまで分からない。<b>武器</b>は+1〜+4。<b>護符</b>はその属性のいちばん強い魔物を1体無効にする。何枚買ったかは全員に見えるが、中身は本人だけ。</p>
-    <p>買い物が2回済んだら、<b>挑むか撤退するか</b>を決める。全員が決めてから一斉に明かす。挑むなら入場料。撤退しても装備の代金は戻らない。</p>
+    <p>ダンジョンは魔物（1〜5、属性は獣・不死・竜・魔）が4〜7体。数が多いほど報酬が大きい（${rw}）。最初は最後の3体が伏せてあり、挑むかどうかが決まったあとに1体が姿を見せる。最後の2体（ボス）は踏破するまで分からない。</p>
+    <p>1ダンジョンの流れ：<b>①手札を見て挑むか撤退か → ②装備を買うか準備完了か → ③踏破 → ④結果</b>。手番はなく、全員が同時に動く。</p>
+    <p>手札は冒険者（5〜12）の2枚。まず手札を見て<b>挑むか撤退するか</b>を決める。全員が決めてから一斉に明かす。挑むなら入場料。挑んだ人だけが<b>装備</b>を買って強くなれる。値段は1枚目3、2枚目5、3枚目7…と上がり、何が出るかは引くまで分からない。<b>武器</b>は+1〜+4。<b>護符</b>はその属性のいちばん強い魔物を1体無効にする。何枚買ったかは全員に見えるが、中身は本人だけ。</p>
     <p>挑んだ人は、<b>手札＋武器 −（護符で無効にした後の魔物の合計）</b>が0以上なら踏破。踏破した中で値がいちばん高い人が報酬を取る。同点は山分け。誰も踏破できなければ報酬は出ない。</p>
     <p>ダンジョンごとに一度、酒場の客に一杯奢ってボスの話を聞ける。客はみな本当のことを言うが、知っていることの細かさは客ごとに違い、毎回入れ替わる。</p>
   </details>`;
@@ -542,10 +542,10 @@ function renderActions(r: RoomView): string {
   if (L.phase === 'shop') {
     const why = !L.canBuy ? (g.equipLeft === 0 ? '売り切れ' : 'コイン不足') : '';
     return `<div class="actions">
-      <div class="dim small center">${g.street === 0 ? '買い物（1回目）' : '買い物（2回目・最後）'}　装備の残り ${g.equipLeft} 枚</div>
+      <div class="dim small center">装備を買う　残り ${g.equipLeft} 枚</div>
       <div class="row">
         <button class="btn gold" data-act="buy" ${L.canBuy ? '' : 'disabled'}>装備を買う <span class="num">${L.price}</span>${why ? `<span class="dim small">（${why}）</span>` : ''}</button>
-        <button class="btn" data-act="pass">${me.equipCount ? '準備を終える' : '買わない'}</button>
+        <button class="btn" data-act="pass">準備完了</button>
       </div>
     </div>`;
   }
@@ -619,7 +619,7 @@ function renderDebug(r: RoomView): string {
 function metaLine(g: TableView): string {
   return `<span>ダンジョン <b class="num">${g.handNo}</b>/${g.dungeons}</span>
     <span>報酬 <b class="num">${g.reward}</b></span>
-    <span class="dim">${g.phase === 'shop' ? (g.street === 0 ? '買い物1' : '買い物2') : g.phase === 'decide' ? '挑むか撤退か' : g.phase === 'show' ? '踏破' : ''}</span>`;
+    <span class="dim">${g.phase === 'shop' ? '装備の準備' : g.phase === 'decide' ? '挑むか撤退か' : g.phase === 'show' ? '踏破' : ''}</span>`;
 }
 
 function renderGame(r: RoomView): string {
