@@ -15,15 +15,16 @@ import { ATTR_MARK, charmAttr, dAttr, dVal, isCharm, killedBy } from '../rules/c
 export const ATTR_COLOR = ['#8fd17a', '#cdb8f0', '#ff8a6a', '#7fc0ff'];
 
 const TABLE_Y = 0.76;
-const RX = 1.55;
-const RZ = 0.95;
+// 大きな丸テーブル
+const RX = 1.8;
+const RZ = 1.8;
 const CARD_W = 0.13;
 const CARD_H = 0.18;
 /** 卓を見るときと、カウンターを見るときのカメラの注視点 */
 // 卓は自分の席の後ろ上から見下ろす（奥にダンジョン、手前の縁に全員の席）
-const LOOK_TABLE = new THREE.Vector3(0, 0.76, 0.0);
+const LOOK_TABLE = new THREE.Vector3(0, 0.76, 0.35);
 const LOOK_COUNTER = new THREE.Vector3(-0.7, 1.35, -4.2);
-const CAM_POS = new THREE.Vector3(0, 2.4, 1.3);
+const CAM_POS = new THREE.Vector3(0, 3.0, 2.45);
 const PATRON_X = [-2.3, -1.25, -0.2, 0.85];
 const PATRON_Z = -4.05;
 /** カウンター：z は客側の前板、x は北端〜南端 */
@@ -442,7 +443,7 @@ const BEND_SEGS = 24;
 const BEND_FLAT = 0.14;
 /** 場の i 枚目（全 n 枚、最後の2枚がボス）の置き場所。道が伸びるほど間隔を詰める */
 /** ダンジョンのカードの大きさ（卓の奥に大きく並べる） */
-const BOARD_SCALE = 1.9;
+const BOARD_SCALE = 2.5;
 function boardPos(i: number, n: number): THREE.Vector3 {
   const pathN = n - 2;
   const S = BOARD_SCALE;
@@ -451,7 +452,7 @@ function boardPos(i: number, n: number): THREE.Vector3 {
   const width = pathN * step + gap + 2 * step;
   const x0 = -width / 2 + step / 2;
   const x = i < pathN ? x0 + i * step : x0 + pathN * step + gap + (i - pathN) * step;
-  return new THREE.Vector3(x, TABLE_Y + 0.002, -0.56);
+  return new THREE.Vector3(x, TABLE_Y + 0.002, -0.45);
 }
 
 const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
@@ -920,7 +921,7 @@ export class TavernScene {
     );
     this.dealerBtn.castShadow = true;
     this.scene.add(this.dealerBtn);
-    this.pot.position.set(0.0, TABLE_Y, -0.22);
+    this.pot.position.set(0.0, TABLE_Y, -0.08);
     this.scene.add(this.pot);
 
     this.ro = new ResizeObserver(() => this.resize());
@@ -1492,7 +1493,7 @@ export class TavernScene {
   // ---------- 座席の配置 ----------
   /** 相手の席の角度（左から右へ）。全員が卓の手前側に並び、自分は真ん中（270°）。奥はダンジョン */
   private seatAngles(n: number): number[] {
-    return ({ 1: [200], 2: [200, 340], 3: [196, 228, 344], 4: [192, 222, 318, 348] } as Record<number, number[]>)[n] ?? [];
+    return ({ 1: [215], 2: [212, 328], 3: [200, 236, 334], 4: [196, 230, 310, 344] } as Record<number, number[]>)[n] ?? [];
   }
 
   /** 席 i の、卓の縁からの割合 k の位置 */
@@ -1519,11 +1520,11 @@ export class TavernScene {
       const bets = new THREE.Group();
       const isMe = i === you;
       // 自分の前はプレイボード：左にコイン、右の奥に装備、右の手前に手札
-      const cp = isMe ? new THREE.Vector3(-0.36, TABLE_Y, 0.26) : this.seatPoint(i, 0.92);
-      if (isMe) this.anchors.set('mycoins', new THREE.Vector3(-0.36, TABLE_Y, 0.4));
+      const cp = isMe ? new THREE.Vector3(-0.5, TABLE_Y, 0.66) : this.seatPoint(i, 0.92);
+      if (isMe) this.anchors.set('mycoins', new THREE.Vector3(-0.5, TABLE_Y, 0.82));
       chips.position.copy(cp);
       // 使ったコインは、装備のカードの列の横に置く
-      const bp = isMe ? new THREE.Vector3(-0.22, TABLE_Y, 0.12) : this.seatPoint(i, 0.66).add(this.seatSide(i, 0.17));
+      const bp = isMe ? new THREE.Vector3(-0.3, TABLE_Y, 0.46) : this.seatPoint(i, 0.66).add(this.seatSide(i, 0.17));
       bets.position.copy(bp);
       this.scene.add(chips, bets);
       this.seatChips.push(chips);
@@ -1550,10 +1551,10 @@ export class TavernScene {
     if (i === this.you) {
       // 自分：手札の右に、少しずつ重ねて並べる
       // 自分：手札の奥に、横一列に並べる
-      const step = 0.1;
-      return { pos: new THREE.Vector3(-0.05 + k * step, TABLE_Y + 0.003, 0.14), rot: 0 };
+      const step = 0.14;
+      return { pos: new THREE.Vector3(-0.1 + k * step, TABLE_Y + 0.003, 0.5), rot: 0 };
     }
-    const step = open ? 0.085 : 0.045;
+    const step = open ? 0.12 : 0.06;
     const base = this.seatPoint(i, 0.66).add(this.seatSide(i, (k - (n - 1) / 2) * step));
     base.y = TABLE_Y + 0.003 + k * 0.0012;
     return { pos: base, rot: Math.atan2(base.x, base.z) };
@@ -1570,7 +1571,7 @@ export class TavernScene {
       c.group.rotation.y = (k % 2 ? 1 : -1) * 0.03;
       this.equipPile.add(c.group);
     }
-    this.equipPile.position.set(1.12, TABLE_Y + 0.002, -0.12);
+    this.equipPile.position.set(1.3, TABLE_Y + 0.002, 0.0);
     this.equipPile.rotation.y = -0.5;
     this.scene.add(this.equipPile);
   }
@@ -1585,7 +1586,7 @@ export class TavernScene {
       const n = p.out ? 0 : p.equipCount;
       while (cards.length < n) {
         const c = new Card3D('equip');
-        c.group.scale.setScalar(i === this.you ? 0.78 : 0.5);
+        c.group.scale.setScalar(i === this.you ? 1.05 : 0.65);
         this.scene.add(c.group);
         cards.push(c);
         const k = cards.length - 1;
@@ -1688,7 +1689,7 @@ export class TavernScene {
           if (open && !c.faceUp) {
             // ショーダウンでは重なりを解いて2枚を並べ直してから表に返す
             const from = c.group.position.clone();
-            const to = new THREE.Vector3(0.0 + k * 0.17, TABLE_Y + 0.004, 0.34);
+            const to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, 0.8);
             const r0 = c.group.rotation.y;
             this.tween(now, 280, (t) => {
               const e = ease(t);
@@ -1730,8 +1731,8 @@ export class TavernScene {
 
     // チップ
     const chipsNow = g.players.map((p) => p.chips);
-    // 席の前には、このダンジョンで使ったコイン（装備・入場料）を置く
-    const betsNow = g.players.map((p) => (g.phase === 'end' || g.phase === 'over' ? 0 : p.spent));
+    // 装備に使ったコインは置かずに消えるだけ。挑んだ人の前にだけ入場料を置く
+    const betsNow = g.players.map((p) => (g.phase === 'end' || g.phase === 'over' || !p.challenged ? 0 : g.entryFee));
     g.players.forEach((_, i) => {
       if (!last || last.chips[i] !== chipsNow[i] || this.seatChips[i].children.length === 0) buildChips(this.seatChips[i], chipsNow[i]);
       if (!last || last.bets[i] !== betsNow[i]) {
@@ -1748,7 +1749,7 @@ export class TavernScene {
     } else if (!last || last.pot !== potShown) {
       buildChips(this.pot, potShown, true);
       this.pot.scale.setScalar(1);
-      this.pot.position.set(0.0, TABLE_Y, -0.22);
+      this.pot.position.set(0.0, TABLE_Y, -0.08);
     }
 
     // 手番とボタン
@@ -1794,16 +1795,17 @@ export class TavernScene {
           let to: THREE.Vector3;
           if (i === this.you) {
             // 装備の列の手前に、2枚を横に並べる
-            to = new THREE.Vector3(0.0 + k * 0.17, TABLE_Y + 0.004, 0.34);
+            to = new THREE.Vector3(-0.05 + k * 0.23, TABLE_Y + 0.004, 0.8);
             c.group.rotation.y = 0;
-            c.group.scale.setScalar(1.25);
+            c.group.scale.setScalar(1.7);
             c.useFrontFlip();
-            this.anchors.set('myhand', new THREE.Vector3(0.085, TABLE_Y + 0.01, 0.34));
+            this.anchors.set('myhand', new THREE.Vector3(0.065, TABLE_Y + 0.01, 0.8));
           } else {
             const base = this.seatPoint(i, 0.78);
-            const side = new THREE.Vector3(-base.z, 0, base.x).normalize().multiplyScalar(0.075 * (k ? 1 : -1));
+            const side = new THREE.Vector3(-base.z, 0, base.x).normalize().multiplyScalar(0.1 * (k ? 1 : -1));
             to = base.clone().add(side).setY(TABLE_Y + 0.003);
             c.group.rotation.y = Math.atan2(base.x, base.z);
+            c.group.scale.setScalar(1.35);
           }
           this.scene.add(c.group);
           this.slide(c.group, dealFrom, to, now + k * 260 + i * 60, 360);
@@ -2107,7 +2109,7 @@ export class TavernScene {
     ov.querySelectorAll<HTMLElement>('[data-anchor]').forEach((el) => {
       const a = el.dataset.anchor!;
       let p = this.anchors.get(a);
-      if (a === 'board') p = new THREE.Vector3(0, TABLE_Y, -0.3);
+      if (a === 'board') p = new THREE.Vector3(0, TABLE_Y, -0.16);
       if (!p) {
         el.style.visibility = 'hidden';
         return;

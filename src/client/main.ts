@@ -731,7 +731,6 @@ function renderHud(r: RoomView): string {
     ${me.hand?.length && !me.out && !me.folded && !revealing(g) ? `<div class="peekhint" data-anchor="myhand" data-align="center">長押しで見る</div>` : ''}
     <div class="mytag ${busy ? 'turn' : ''} ${fellClass(g, you)}" data-anchor="mycoins" data-align="center">
       <span class="chips num">${me.chips}</span>
-      ${me.spent > 0 && acting(g) ? `<span class="bet num">−${me.spent}</span>` : ''}
       ${deltaFloat(g, you)}
     </div>
     ${g.phase === 'over' ? `<div class="center-sheet">${renderOver(r)}</div>` : ''}
